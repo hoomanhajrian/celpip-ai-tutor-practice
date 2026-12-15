@@ -98,6 +98,7 @@ nav a[class*="sec-"]::before { content: ""; width: .45rem; height: .45rem; borde
   .theme-switch { margin-left: auto; }
   nav { order: 3; flex-basis: 100%; }
   .sticky { top: 7rem; } /* the top bar is two rows tall here */
+  .pausable.is-paused::before { top: 7.5rem; }
 }
 
 /* ---------- layout ---------- */
@@ -185,6 +186,22 @@ textarea.essay {
   background: var(--sunken); border: 1px solid var(--line); font-variant-numeric: tabular-nums;
 }
 .timer.low { color: var(--bad); border-color: var(--bad); background: var(--bad-soft); }
+.timer.paused, .big.paused { color: var(--muted); }
+/* Timer with Start / Pause / Reset */
+.timer-box { display: inline-flex; align-items: center; gap: .3rem; padding: .2rem; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+.timer-box .timer { border: 0; background: transparent; padding: .1rem .5rem; font-size: 1.25rem; }
+.timer-box .timer.low { background: var(--bad-soft); border-radius: 8px; }
+.timer-btns { display: inline-flex; gap: .25rem; flex-wrap: wrap; }
+.stage .timer-btns { display: flex; justify-content: center; }
+.timer-btn .icon { width: .9rem; height: .9rem; }
+.timer-btn:disabled { opacity: .4; }
+/* Exam content is blurred and locked while its timer is paused, so pausing can't add time */
+.pausable.is-paused > * { filter: blur(7px); user-select: none; pointer-events: none; transition: filter .2s; }
+.pausable.is-paused::before {
+  content: attr(data-paused-msg); position: sticky; top: 5.4rem; z-index: 3; display: block; width: fit-content; max-width: 90%;
+  margin: 0 auto .9rem; padding: .55rem 1.1rem; border-radius: 999px; background: var(--ink); color: var(--bg); font-weight: 650;
+  text-align: center; box-shadow: var(--shadow-lg);
+}
 .wordcount { font-weight: 650; font-variant-numeric: tabular-nums; }
 .wordcount.under { color: var(--warn); } .wordcount.ok { color: var(--good); } .wordcount.over { color: var(--bad); }
 
@@ -238,6 +255,7 @@ table.diagram th { background: var(--sunken); }
 .stage .big { font-size: 3.2rem; font-weight: 800; font-family: var(--mono); font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
 .meter { height: 14px; width: min(420px, 100%); margin: .6rem auto; }
 .rec-dot { display: inline-block; width: .75rem; height: .75rem; border-radius: 50%; background: var(--bad); animation: pulse 1s infinite; }
+.rec-dot.off { background: var(--muted); animation: none; }
 @keyframes pulse { 50% { opacity: .25; } }
 .player { display: grid; gap: .6rem; justify-items: center; padding: 1rem; }
 

@@ -1,6 +1,6 @@
 import { api } from '../api.js';
-import { confirmDialog, fmtTime, h, levelClass, toast } from '../dom.js';
-import { Countdown } from '../timer.js';
+import { confirmDialog, h, levelClass, toast } from '../dom.js';
+import { timedControls } from '../timercontrols.js';
 
 // Render passage text, turning [[qN]] markers into dropdowns bound to answers[qN].
 export function renderPassage(passage, questionsById, answers, { review = null, onChange = null } = {}) {
@@ -70,7 +70,7 @@ function layout(task, answers, opts) {
 export async function readingExam(root, ctx, task, spec) {
   const p = task.payload;
   const answers = {};
-  const timerEl = h('span', { class: 'timer' }, fmtTime(spec.minutes * 60));
+  const work = h('div', { class: 'pausable' }); // passages and questions, locked while the timer is paused
   const progressEl = h('small', { class: 'muted' });
   const updateProgress = () => {
     const n = Object.values(answers).filter((v) => v != null).length;
@@ -80,10 +80,12 @@ export async function readingExam(root, ctx, task, spec) {
   updateProgress();
   let submitted = false;
 
-  const countdown = new Countdown(spec.minutes * 60, {
-    onTick: (l) => { timerEl.textContent = fmtTime(l); timerEl.classList.toggle('low', l <= 60); },
+  const clock = timedControls(spec.minutes * 60, {
+    lowAt: 60,
+    cover: work,
     onDone: () => { toast("Time's up — submitting your answers.", ''); submit(true); },
-  }).start();
+  });
+  const { countdown } = clock;
   ctx.onCleanup(() => countdown.stop());
   window.onbeforeunload = () => (submitted ? undefined : true);
 
@@ -98,7 +100,7 @@ export async function readingExam(root, ctx, task, spec) {
     submitted = true;
     countdown.stop();
     try {
-      const res = await api.post('/api/objective/submit', { task_id: task.id, answers, seconds_used: countdown.elapsed() });
+      const res = await api.post('/api/objective/submit', { task_id: task.id, answers, seconds_used: countdown.totalActive() });
       window.onbeforeunload = null;
       location.hash = `#/attempt/${res.attempt_id}`;
     } catch (e) {
@@ -110,10 +112,11 @@ export async function readingExam(root, ctx, task, spec) {
   root.append(h('div', { class: 'stack' },
     h('div', { class: 'row spread' },
       h('div', {}, h('a', { href: '#/reading' }, '← Reading'), h('h1', {}, spec.name), h('p', { class: 'muted' }, p.instructions)),
-      h('div', { class: 'row' }, progressEl, timerEl, h('button', { class: 'primary', onclick: () => submit(false) }, 'Submit'))),
-    h('div', { class: 'split' },
-      h('div', { class: 'stack' }, passages),
-      h('div', { class: 'stack sticky' }, qCards.length ? qCards : h('div', { class: 'card muted' }, 'Answer the blanks in the passages.')))));
+      h('div', { class: 'row' }, progressEl, clock.el, h('button', { class: 'primary', onclick: () => submit(false) }, 'Submit'))),
+    work));
+  work.append(h('div', { class: 'split' },
+    h('div', { class: 'stack' }, passages),
+    h('div', { class: 'stack sticky' }, qCards.length ? qCards : h('div', { class: 'card muted' }, 'Answer the blanks in the passages.'))));
 }
 
 export function objectiveSummary(attempt, spec, sectionLabel) {

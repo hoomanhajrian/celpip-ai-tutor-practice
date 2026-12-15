@@ -1,6 +1,7 @@
 import { api, pollJob } from '../api.js';
-import { confirmDialog, fmtTime, h, overlay, paragraphs, toast } from '../dom.js';
-import { Countdown, Stopwatch } from '../timer.js';
+import { confirmDialog, h, overlay, paragraphs, toast } from '../dom.js';
+import { Stopwatch } from '../timer.js';
+import { timedControls } from '../timercontrols.js';
 
 const countWords = (text) => (text.match(/\S+/g) || []).filter((t) => /[A-Za-z0-9]/.test(t)).length;
 
@@ -19,7 +20,7 @@ export function writingPromptCard(task, spec) {
 
 export async function writingExam(root, ctx, task, spec) {
   const draftKey = `draft_task_${task.id}`;
-  const timerEl = h('span', { class: 'timer' }, fmtTime(spec.minutes * 60));
+  const work = h('div', { class: 'pausable' }); // the prompt and editor, locked while the timer is paused
   const wcEl = h('span', { class: 'wordcount' }, '0 words');
   const textarea = h('textarea', {
     class: 'essay', spellcheck: 'false', autocomplete: 'off', autocorrect: 'off', autocapitalize: 'sentences',
@@ -38,8 +39,10 @@ export async function writingExam(root, ctx, task, spec) {
   textarea.addEventListener('input', () => { updateCount(); localStorage.setItem(draftKey, textarea.value); });
   updateCount();
 
-  const countdown = new Countdown(spec.minutes * 60, {
-    onTick: (left) => { timerEl.textContent = fmtTime(left); timerEl.classList.toggle('low', left <= 120); },
+  const clock = timedControls(spec.minutes * 60, {
+    lowAt: 120,
+    cover: work,
+    onReset: () => { untimed = null; }, // a reset goes back to timed writing
     onDone: async () => {
       if (submitted) return;
       const choice = await confirmDialog("Time's up", 'On the real test your answer is submitted automatically now.', [
@@ -47,9 +50,10 @@ export async function writingExam(root, ctx, task, spec) {
         { label: 'Keep writing (untimed)', value: 'continue' },
       ]);
       if (choice === 'submit') submit(true);
-      else { untimed = new Stopwatch(); timerEl.textContent = 'untimed'; }
+      else { untimed = new Stopwatch(); clock.setText('untimed'); }
     },
-  }).start();
+  });
+  const { countdown } = clock;
   ctx.onCleanup(() => countdown.stop());
   window.onbeforeunload = () => (submitted ? undefined : true);
 
@@ -64,7 +68,7 @@ export async function writingExam(root, ctx, task, spec) {
     submitted = true;
     countdown.stop();
     submitBtn.disabled = true;
-    const secondsUsed = countdown.elapsed() + (untimed ? untimed.elapsed() : 0);
+    const secondsUsed = countdown.totalActive() + (untimed ? untimed.elapsed() : 0);
     const ov = overlay('Grading your writing', 'Sending to Claude…');
     try {
       const { attempt_id: attemptId, job_id: jobId } = await api.post('/api/writing/submit', { task_id: task.id, text, seconds_used: secondsUsed });
@@ -86,11 +90,13 @@ export async function writingExam(root, ctx, task, spec) {
     h('div', { class: 'stack' },
       h('div', { class: 'row spread' },
         h('div', {}, h('a', { href: '#/writing' }, '← Writing'), h('h1', {}, spec.name)),
-        h('div', { class: 'row' }, timerEl, submitBtn)),
-      h('div', { class: 'split' },
-        h('div', { class: 'sticky' }, writingPromptCard(task, spec)),
-        h('div', { class: 'card stack' },
-          textarea,
-          h('div', { class: 'row spread' }, wcEl, h('small', { class: 'muted' }, 'Spell-check is off, as on the real test. Your draft autosaves.'))))));
+        h('div', { class: 'row' }, clock.el, submitBtn)),
+      work));
+  work.append(
+    h('div', { class: 'split' },
+      h('div', { class: 'sticky' }, writingPromptCard(task, spec)),
+      h('div', { class: 'card stack' },
+        textarea,
+        h('div', { class: 'row spread' }, wcEl, h('small', { class: 'muted' }, 'Spell-check is off, as on the real test. Your draft autosaves.')))));
   textarea.focus();
 }

@@ -62,6 +62,23 @@ export class Recorder {
     this.rec.start(250);
   }
 
+  get state() { return this.rec?.state || 'inactive'; }
+
+  pause() { if (this.rec?.state === 'recording') this.rec.pause(); }
+
+  resume() { if (this.rec?.state === 'paused') this.rec.resume(); }
+
+  // Throw away what was recorded so far (used when the speaking timer is reset).
+  discard() {
+    if (this.rec && this.rec.state !== 'inactive') {
+      this.rec.ondataavailable = null;
+      this.rec.onstop = null;
+      this.rec.stop();
+    }
+    this.rec = null;
+    this.chunks = [];
+  }
+
   stop() {
     return new Promise((resolve) => {
       if (!this.rec || this.rec.state === 'inactive') return resolve(new Blob(this.chunks, { type: this.mimeType || 'audio/webm' }));
