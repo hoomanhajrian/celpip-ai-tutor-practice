@@ -1,0 +1,115 @@
+"""Health, settings, specs, usage/cost, jobs and calibration samples."""
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
+
+from .. import config, db
+from ..llm import auth, claude, claude_code
+from ..services import jobs, speech, tts
+from ..specs import SECTION_KINDS, public_specs, section_of
+
+router = APIRouter(prefix="/api")
+
+
+@router.get("/health")
+def health():
+    claude_auth = auth.resolve()
+    backend = claude.backend()
+    cc = claude_code.status() if backend == "claude_code" else None
+    return {
+        "claude_backend": backend,
+        # Which API credential would be used. Never includes the key or token itself.
+        "claude_auth": claude_auth,
+        # Claude Code CLI state (version, signed in, plan type). No email or token.
+        "claude_code": cc,
+        "claude_ready": cc["ready"] if cc else claude_auth["method"] != "none",
+        "claude_model": config.get("claude_model"),
+        "whisper_model": config.get("whisper_model"),
+        "whisper_ready": speech.model_downloaded(),
+        "kokoro_ready": tts.available(),
+    }
+
+
+@router.get("/specs")
+def specs():
+    return public_specs()
+
+
+@router.get("/settings")
+def get_settings():
+    return {"settings": config.all_settings(), "effort_levels": config.EFFORT_LEVELS}
+
+
+@router.put("/settings")
+def put_settings(values: dict):
+    return {"settings": config.update(values), "effort_levels": config.EFFORT_LEVELS}
+
+
+@router.get("/models")
+def models():
+    try:
+        return {"models": [m for m in claude.list_models() if m.startswith("claude")], "backend": claude.backend()}
+    except claude.LLMError as e:
+        raise HTTPException(502, str(e)) from e
+
+
+@router.get("/usage")
+def usage():
+    def totals(where: str = "", params=()):
+        row = db.query_one(
+            "SELECT COUNT(*) calls, COALESCE(SUM(input_tokens),0) input_tokens, COALESCE(SUM(output_tokens),0) output_tokens, "
+            "COALESCE(SUM(cache_read_tokens),0) cache_read_tokens, COALESCE(SUM(cost_usd),0) cost_usd, "
+            "COALESCE(SUM(provider='claude_code'),0) subscription_calls FROM usage " + where,
+            params,
+        )
+        row["cost_usd"] = round(row["cost_usd"], 4)
+        return row
+
+    by_purpose = db.query(
+        "SELECT purpose, COUNT(*) calls, ROUND(COALESCE(SUM(cost_usd),0), 4) cost_usd FROM usage GROUP BY purpose ORDER BY cost_usd DESC"
+    )
+    return {
+        "today": totals("WHERE substr(created_at,1,10)=substr(?,1,10)", (db.now(),)),
+        "all_time": totals(),
+        "by_purpose": by_purpose,
+    }
+
+
+@router.get("/jobs/{job_id}")
+def job(job_id: str):
+    row = jobs.get(job_id)
+    if not row:
+        raise HTTPException(404, "Job not found")
+    return row
+
+
+class CalibrationIn(BaseModel):
+    kind: str
+    prompt: str
+    response: str
+    official: dict
+    notes: str = ""
+
+
+@router.get("/calibration")
+def list_calibration():
+    return db.query("SELECT * FROM calibration_samples ORDER BY id DESC")
+
+
+@router.post("/calibration")
+def add_calibration(sample: CalibrationIn):
+    if sample.kind not in SECTION_KINDS["writing"] and sample.kind not in SECTION_KINDS["speaking"]:
+        raise HTTPException(400, "Calibration samples are for Writing or Speaking tasks.")
+    if not sample.official.get("overall"):
+        raise HTTPException(400, "The official overall level is required.")
+    sid = db.execute(
+        "INSERT INTO calibration_samples(section, kind, prompt, response, official, notes, created_at) VALUES(?,?,?,?,?,?,?)",
+        (section_of(sample.kind), sample.kind, sample.prompt, sample.response, db.dumps(sample.official), sample.notes, db.now()),
+    )
+    return {"id": sid}
+
+
+@router.delete("/calibration/{sample_id}")
+def delete_calibration(sample_id: int):
+    db.execute("DELETE FROM calibration_samples WHERE id=?", (sample_id,))
+    return {"ok": True}

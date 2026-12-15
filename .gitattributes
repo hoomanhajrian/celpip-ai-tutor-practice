@@ -1,0 +1,3 @@
+# Keep shell scripts runnable everywhere, and Windows batch files in Windows line endings.
+*.sh text eol=lf
+*.bat text eol=crlf

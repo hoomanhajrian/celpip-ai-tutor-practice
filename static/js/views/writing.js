@@ -1,0 +1,96 @@
+import { api, pollJob } from '../api.js';
+import { confirmDialog, fmtTime, h, overlay, paragraphs, toast } from '../dom.js';
+import { Countdown, Stopwatch } from '../timer.js';
+
+const countWords = (text) => (text.match(/\S+/g) || []).filter((t) => /[A-Za-z0-9]/.test(t)).length;
+
+export function writingPromptCard(task, spec) {
+  const p = task.payload;
+  return h('div', { class: 'card stack' },
+    h('div', { class: 'row spread' }, h('span', { class: 'badge brand' }, spec.name), p.formality ? h('span', { class: 'badge' }, p.formality) : null),
+    h('h2', {}, task.title),
+    p.scenario ? paragraphs(p.scenario) : null,
+    paragraphs(p.instructions),
+    task.kind === 'w1' && p.requirements?.length ? h('ul', { class: 'bullets' }, p.requirements.map((r) => h('li', {}, r))) : null,
+    p.option_a ? h('div', { class: 'stack' },
+      h('div', { class: 'card tight' }, h('strong', {}, 'Option A: '), p.option_a),
+      h('div', { class: 'card tight' }, h('strong', {}, 'Option B: '), p.option_b)) : null);
+}
+
+export async function writingExam(root, ctx, task, spec) {
+  const draftKey = `draft_task_${task.id}`;
+  const timerEl = h('span', { class: 'timer' }, fmtTime(spec.minutes * 60));
+  const wcEl = h('span', { class: 'wordcount' }, '0 words');
+  const textarea = h('textarea', {
+    class: 'essay', spellcheck: 'false', autocomplete: 'off', autocorrect: 'off', autocapitalize: 'sentences',
+    placeholder: task.kind === 'w1' ? 'Dear …,' : 'I prefer Option …',
+  });
+  textarea.value = localStorage.getItem(draftKey) || '';
+  const submitBtn = h('button', { class: 'primary', onclick: () => submit(false) }, 'Submit for grading');
+  let untimed = null;
+  let submitted = false;
+
+  function updateCount() {
+    const n = countWords(textarea.value);
+    wcEl.textContent = `${n} word${n === 1 ? '' : 's'} (${spec.min_words}–${spec.max_words})`;
+    wcEl.className = `wordcount ${n < spec.min_words ? 'under' : n > spec.max_words ? 'over' : 'ok'}`;
+  }
+  textarea.addEventListener('input', () => { updateCount(); localStorage.setItem(draftKey, textarea.value); });
+  updateCount();
+
+  const countdown = new Countdown(spec.minutes * 60, {
+    onTick: (left) => { timerEl.textContent = fmtTime(left); timerEl.classList.toggle('low', left <= 120); },
+    onDone: async () => {
+      if (submitted) return;
+      const choice = await confirmDialog("Time's up", 'On the real test your answer is submitted automatically now.', [
+        { label: 'Submit now', value: 'submit', class: 'primary' },
+        { label: 'Keep writing (untimed)', value: 'continue' },
+      ]);
+      if (choice === 'submit') submit(true);
+      else { untimed = new Stopwatch(); timerEl.textContent = 'untimed'; }
+    },
+  }).start();
+  ctx.onCleanup(() => countdown.stop());
+  window.onbeforeunload = () => (submitted ? undefined : true);
+
+  async function submit(fromTimeout) {
+    const text = textarea.value.trim();
+    if (!text) { toast('Write your answer first.', 'error'); return; }
+    if (!fromTimeout && countWords(text) < spec.min_words) {
+      const go = await confirmDialog('Submit now?', `You have ${countWords(text)} words; the task asks for ${spec.min_words}–${spec.max_words}. Short answers lose Task Fulfillment marks.`, [
+        { label: 'Keep writing', value: false }, { label: 'Submit anyway', value: true, class: 'primary' }]);
+      if (!go) return;
+    }
+    submitted = true;
+    countdown.stop();
+    submitBtn.disabled = true;
+    const secondsUsed = countdown.elapsed() + (untimed ? untimed.elapsed() : 0);
+    const ov = overlay('Grading your writing', 'Sending to Claude…');
+    try {
+      const { attempt_id: attemptId, job_id: jobId } = await api.post('/api/writing/submit', { task_id: task.id, text, seconds_used: secondsUsed });
+      const done = await pollJob(jobId, (j) => ov.update(j.message, j.progress), () => ctx.active);
+      if (!done) return; // user left the page; the grade still lands in History
+      localStorage.removeItem(draftKey);
+      ov.close();
+      window.onbeforeunload = null;
+      location.hash = `#/attempt/${attemptId}`;
+    } catch (e) {
+      ov.close();
+      submitted = false;
+      submitBtn.disabled = false;
+      toast(`${e.message} Your text is kept as a draft here (and the attempt can be re-graded from History).`, 'error');
+    }
+  }
+
+  root.append(
+    h('div', { class: 'stack' },
+      h('div', { class: 'row spread' },
+        h('div', {}, h('a', { href: '#/writing' }, '← Writing'), h('h1', {}, spec.name)),
+        h('div', { class: 'row' }, timerEl, submitBtn)),
+      h('div', { class: 'split' },
+        h('div', { class: 'sticky' }, writingPromptCard(task, spec)),
+        h('div', { class: 'card stack' },
+          textarea,
+          h('div', { class: 'row spread' }, wcEl, h('small', { class: 'muted' }, 'Spell-check is off, as on the real test. Your draft autosaves.'))))));
+  textarea.focus();
+}

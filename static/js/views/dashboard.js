@@ -1,0 +1,57 @@
+import { api } from '../api.js';
+import { levelChart } from '../chart.js';
+import { bar, h, levelClass } from '../dom.js';
+import { iconChip, pageHead } from '../icons.js';
+import { categoryLabel } from './result.js';
+import { healthWarnings } from './section.js';
+
+const ORDER = [['listening', 'Listening'], ['reading', 'Reading'], ['writing', 'Writing'], ['speaking', 'Speaking']];
+
+export async function dashboardView(root) {
+  const [prog, warnings, planData] = await Promise.all([api.get('/api/progress'), healthWarnings('dashboard'), api.get('/api/plan')]);
+  const target = prog.target;
+
+  const cards = ORDER.map(([key, label]) => {
+    const s = prog.sections[key];
+    const weakest = [...s.dimensions].sort((a, b) => a.average - b.average)[0];
+    return h('div', { class: `card stack sec-${key}` },
+      h('div', { class: 'row spread' }, h('div', { class: 'card-head' }, iconChip(key), h('h2', {}, label)), h('a', { class: 'btn small', href: `#/${key}` }, 'Practise')),
+      s.attempts ? h('div', { class: 'row spread' },
+        h('div', { class: 'level' }, s.recent_average ?? '—', h('small', {}, ' avg (last 5)')),
+        h('span', { class: `badge ${levelClass(s.recent_average, target)}` }, s.clb)) :
+        h('p', { class: 'muted' }, 'No attempts yet.'),
+      s.attempts ? levelChart(s.series, { target }) : null,
+      s.dimensions.length ? h('div', { class: 'stack' }, s.dimensions.map((d) => h('div', {},
+        h('div', { class: 'row spread' }, h('small', {}, d.label), h('small', { class: 'mono' }, d.average)),
+        bar(d.average, 12, levelClass(d.average, target))))) : null,
+      weakest && weakest.average < target ? h('small', { class: 'muted' }, `Focus: ${weakest.label} (${weakest.average}).`) : null,
+      h('small', { class: 'muted' }, `${s.attempts} graded attempt${s.attempts === 1 ? '' : 's'}`));
+  });
+
+  const cats = prog.mistake_categories;
+  const maxCat = Math.max(1, ...cats.map((c) => c.n));
+  root.append(h('div', { class: 'stack' },
+    pageHead('Your progress', `Target: level ${target} in every skill (CLB ${target}).`),
+    ...warnings,
+    planCard(planData),
+    h('div', { class: 'grid sections' }, cards),
+    h('div', { class: 'card stack' },
+      h('div', { class: 'row spread' }, h('h2', {}, 'Open mistakes by type'), h('a', { href: '#/mistakes' }, 'Mistake bank →')),
+      cats.length ? cats.map((c) => h('div', {},
+        h('div', { class: 'row spread' }, h('small', {}, categoryLabel(c.category)), h('small', { class: 'mono' }, c.n)),
+        bar(c.n, maxCat, 'bad'))) : h('p', { class: 'muted' }, 'Graded Writing and Speaking mistakes will show up here.'))));
+}
+
+function planCard(plan) {
+  const day = plan.days.find((d) => d.day === plan.next_day);
+  if (!day) return h('div', { class: 'card hero row spread' }, h('strong', {}, '30-day plan complete 🎉'), h('a', { class: 'btn small', href: '#/plan' }, 'Open plan'));
+  const done = day.items.filter((i) => i.done).length;
+  return h('div', { class: 'card hero stack' },
+    h('div', { class: 'row spread' },
+      h('div', { class: 'card-head' }, iconChip('plan'), h('h2', {}, `Today: Day ${day.day} of 30`)),
+      h('a', { class: 'btn primary small', href: '#/plan' }, done ? 'Continue' : 'Start')),
+    h('div', { class: 'row', style: { gap: '.4rem' } }, day.items.map((i) => h('span', { class: `badge brand sec-${i.section}` },
+      `${i.done ? '✓ ' : ''}${i.name.replace(/^(Task|Part) \d+: /, '')}`))),
+    h('small', { class: 'muted' }, `${done} of 5 done`),
+    h('small', { class: 'muted' }, `Practice bank: ${plan.bank.ready} of ${plan.bank.total} tasks ready${plan.bank.autofill ? '' : ' (background preparation is off)'}`));
+}

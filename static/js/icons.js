@@ -1,0 +1,30 @@
+import { h, svg } from './dom.js';
+
+// Small line icons (24×24, drawn with currentColor).
+const PATHS = {
+  listening: ['M3 14v-2a9 9 0 0 1 18 0v2',
+    'M21 14h-3a2 2 0 0 0-2 2v3a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2z',
+    'M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'],
+  reading: ['M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z', 'M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z'],
+  writing: ['M17 3a2.85 2.85 0 0 1 4 4L7.5 20.5 2 22l1.5-5.5z', 'm15 5 4 4'],
+  speaking: ['M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z', 'M19 10v2a7 7 0 0 1-14 0v-2', 'M12 19v3'],
+  plan: ['M8 2v4', 'M16 2v4', 'M3 10h18', 'M5 4h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z', 'm9 16 2 2 4-4'],
+  guide: ['M9 18h6', 'M10 22h4', 'M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.3 1 2.3h6c0-1 .4-1.8 1-2.3A7 7 0 0 0 12 2z'],
+};
+
+export function icon(name, cls = 'icon') {
+  return svg('svg', { class: cls, viewBox: '0 0 24 24', 'aria-hidden': 'true' },
+    ...(PATHS[name] || []).map((d) => svg('path', { d })));
+}
+
+// A tinted square with the section's icon, coloured by the surrounding .sec-* class.
+export function iconChip(name) {
+  return h('span', { class: 'icon-chip' }, icon(name));
+}
+
+// Page title with an optional icon and a short description.
+export function pageHead(title, subtitle, iconName = null) {
+  return h('div', { class: 'page-head' },
+    iconName ? iconChip(iconName) : null,
+    h('div', {}, h('h1', {}, title), subtitle ? h('p', { class: 'muted' }, subtitle) : null));
+}
