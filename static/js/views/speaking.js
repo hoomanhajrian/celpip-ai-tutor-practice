@@ -1,7 +1,7 @@
 import { api, pollJob } from '../api.js';
-import { fmtTime, h, overlay, paragraphs, toast } from '../dom.js';
+import { h, overlay, paragraphs, toast } from '../dom.js';
 import { beep, openMic, Recorder } from '../recorder.js';
-import { Countdown } from '../timer.js';
+import { timedControls } from '../timercontrols.js';
 
 function optionCard(opt, { selected = false, onclick = null, tag = null } = {}) {
   const el = h(onclick ? 'button' : 'div', { class: `option-card${selected ? ' selected' : ''}`, onclick, type: onclick ? 'button' : null },
@@ -30,7 +30,7 @@ export async function speakingExam(root, ctx, task, spec) {
   let timer = null;
   let meterRaf = null;
   const stage = h('div', { class: 'card stage stack' });
-  const promptBox = h('div', { class: 'stack' });
+  const promptBox = h('div', { class: 'stack pausable' }); // locked while a timer is paused
 
   ctx.onCleanup(() => {
     timer?.stop();
@@ -93,43 +93,66 @@ export async function speakingExam(root, ctx, task, spec) {
   }
 
   function chooseStage() {
-    const big = h('div', { class: 'big' }, fmtTime(spec.choose));
+    const clock = timedControls(spec.choose, {
+      big: true,
+      cover: promptBox,
+      onDone: () => { if (!choice) choice = p.options[0].name; renderPrompt(true); prepStage(); },
+    });
+    timer = clock.countdown;
     const cont = h('button', { class: 'primary', disabled: true, onclick: () => { timer.stop(); renderPrompt(true); prepStage(); } }, 'Continue');
     const cards = h('div', { class: 'option-cards' });
     const draw = () => cards.replaceChildren(...p.options.map((o) => optionCard(o, {
       selected: choice === o.name, onclick: () => { choice = o.name; cont.disabled = false; draw(); },
     })));
     draw();
-    stage.replaceChildren(h('h2', {}, 'Choose an option'), big, cards, h('div', { class: 'row', style: { justifyContent: 'center' } }, cont));
-    timer = new Countdown(spec.choose, {
-      onTick: (l) => { big.textContent = fmtTime(l); },
-      onDone: () => { if (!choice) choice = p.options[0].name; renderPrompt(true); prepStage(); },
-    }).start();
+    stage.replaceChildren(h('h2', {}, 'Choose an option'), clock.display, clock.buttons, cards,
+      h('div', { class: 'row', style: { justifyContent: 'center' } }, cont));
   }
 
   function prepStage() {
-    const big = h('div', { class: 'big' }, fmtTime(spec.prep));
+    const clock = timedControls(spec.prep, { big: true, cover: promptBox, onDone: recordStage });
+    timer = clock.countdown;
     stage.replaceChildren(
-      h('h2', {}, 'Preparation time'), big, h('p', { class: 'muted' }, 'Plan your answer. Jot a few keywords, not full sentences.'),
+      h('h2', {}, 'Preparation time'), clock.display, clock.buttons,
+      h('p', { class: 'muted' }, 'Plan your answer. Jot a few keywords, not full sentences.'),
       h('button', { class: 'ghost', onclick: () => { timer.stop(); recordStage(); } }, 'Skip to speaking'));
-    timer = new Countdown(spec.prep, { onTick: (l) => { big.textContent = fmtTime(l); }, onDone: recordStage }).start();
   }
 
   function recordStage() {
     beep();
-    const big = h('div', { class: 'big' }, fmtTime(spec.speak));
+    const dot = h('span', { class: 'rec-dot' });
+    const label = h('span', {}, ' Recording');
+    const show = (text, on) => { label.textContent = ` ${text}`; dot.classList.toggle('off', !on); };
+    let recordedBefore = false;
+    const clock = timedControls(spec.speak, {
+      big: true,
+      autostart: false,
+      cover: promptBox,
+      onStart: (resumed) => {
+        if (resumed) recorder.resume();
+        else {
+          if (recordedBefore) beep(); // starting again after a reset
+          recorder.start();
+          recordedBefore = true;
+        }
+        show('Recording', true);
+      },
+      onPause: () => { recorder.pause(); show('Paused', false); },
+      onReset: () => { recorder.discard(); show('Recording cleared. Press Start to record again.', false); },
+      onDone: finish,
+    });
+    timer = clock.countdown;
     stage.replaceChildren(
-      h('h2', {}, h('span', { class: 'rec-dot' }), ' Recording'), big, meter(),
-      h('p', { class: 'muted' }, 'Speak until the timer ends. Using the full time helps Task Fulfillment.'),
+      h('h2', {}, dot, label), clock.display, clock.buttons, meter(),
+      h('p', { class: 'muted' }, 'Speak until the timer ends. Using the full time helps Task Fulfillment. Pause also pauses the recording; Reset deletes it and starts over.'),
       h('button', { onclick: () => { timer.stop(); finish(); } }, 'Stop early'));
-    setTimeout(() => {
-      recorder.start();
-      timer = new Countdown(spec.speak, { onTick: (l) => { big.textContent = fmtTime(l); }, onDone: finish }).start();
-    }, 300);
+    setTimeout(() => clock.start(), 300);
   }
 
   async function finish() {
     beep(660, 0.3);
+    promptBox.classList.remove('is-paused'); // in case the timer was paused when the recording ended
+    promptBox.inert = false;
     if (meterRaf) cancelAnimationFrame(meterRaf);
     const blob = await recorder.stop();
     recorder.close();
@@ -137,7 +160,7 @@ export async function speakingExam(root, ctx, task, spec) {
     mic = null;
     stage.replaceChildren(h('h2', {}, 'Recording finished'), h('audio', { controls: true, src: URL.createObjectURL(blob) }));
     if (blob.size < 2000) {
-      toast('The recording is empty. Check your microphone and try again.', 'error');
+      toast('Nothing was recorded. Check your microphone, then try again.', 'error');
       window.onbeforeunload = null;
       stage.append(h('button', { class: 'primary', onclick: () => location.reload() }, 'Try again'));
       return;

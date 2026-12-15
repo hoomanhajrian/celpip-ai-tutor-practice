@@ -1,6 +1,6 @@
 import { api, specs } from '../api.js';
-import { fmtTime, h, toast } from '../dom.js';
-import { Countdown } from '../timer.js';
+import { h, toast } from '../dom.js';
+import { timedControls } from '../timercontrols.js';
 import { objectiveSummary, questionCard } from './reading.js';
 
 function audioUrl(rel) {
@@ -72,16 +72,16 @@ export async function listeningExam(root, ctx, task, spec) {
   function questions(i) {
     const seg = p.segments[i];
     const qs = p.questions.filter((q) => q.passage_id === seg.id || (!p.segments.some((sg) => sg.id === q.passage_id) && i === p.segments.length - 1));
-    const timerEl = h('span', { class: 'timer' });
     const last = i === p.segments.length - 1;
     const nextBtn = h('button', { class: 'primary', onclick: () => advance() }, last ? 'Submit' : 'Next recording');
-    stage.replaceChildren(h('div', { class: 'stack' },
-      h('div', { class: 'row spread' }, h('h2', {}, `Questions — ${seg.label}`), h('div', { class: 'row' }, timerEl, nextBtn)),
+    // The questions are locked while the timer is paused. (The recording itself plays once, without pausing, as on the test.)
+    const work = h('div', { class: 'pausable' }, h('div', { class: 'stack' },
       qs.map((q) => questionCard(q, answers, { number: p.questions.indexOf(q) + 1 }))));
-    timer = new Countdown(Math.max(30, qs.length * perQ), {
-      onTick: (l) => { timerEl.textContent = fmtTime(l); timerEl.classList.toggle('low', l <= 15); },
-      onDone: () => advance(),
-    }).start();
+    const clock = timedControls(Math.max(30, qs.length * perQ), { lowAt: 15, cover: work, onDone: () => advance() });
+    timer = clock.countdown;
+    stage.replaceChildren(h('div', { class: 'stack' },
+      h('div', { class: 'row spread' }, h('h2', {}, `Questions — ${seg.label}`), h('div', { class: 'row' }, clock.el, nextBtn)),
+      work));
     function advance() {
       timer.stop();
       if (last) submit(); else listen(i + 1);
