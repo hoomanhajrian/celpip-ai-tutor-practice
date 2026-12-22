@@ -54,6 +54,7 @@ function setupCard(data, { onDone, onCancel }) {
   const dateIn = h('input', {
     type: 'date', id: 'plan-date', required: true, min: addDays(data.today, 1), max: addDays(data.today, 366),
     oninput: () => { st.date = dateIn.value; update(); },
+    onblur: () => update(),
   });
   dateIn.value = st.date;
   const setPerWeek = (n) => {
@@ -71,14 +72,20 @@ function setupCard(data, { onDone, onCancel }) {
     hours.textContent = `About ${st.perWeek * 3} hours of practice a week. Each full test takes about 3 hours.`;
     targetNote.textContent = `CLB ${st.target} in every skill. ${TARGET_NOTES[st.target] || ''} Check what your program needs.`;
     createBtn.disabled = true;
-    if (!st.date) {
-      setChildren(preview, h('span', { class: 'muted' }, 'Choose your test date to see your schedule.'));
+    const mine = ++seq; // a newer choice makes an answer still on its way out of date
+    // While the year is being typed the field holds dates like 0002-03-15: wait for a whole date in range
+    // instead of showing an error for each digit.
+    if (!st.date || !dateIn.validity.valid) {
+      const typing = document.activeElement === dateIn;
+      setChildren(preview, h('span', { class: 'muted' }, !st.date || typing
+        ? 'Choose your test date to see your schedule.'
+        : `Choose a date from ${fmtLongDay(dateIn.min)} to ${fmtLongDay(dateIn.max)}.`));
       setChildren(advice);
       return;
     }
-    const mine = ++seq;
     try {
       const p = await api.post('/api/plan/preview', { test_date: st.date, per_week: st.perWeek, target: st.target });
+      if (mine !== seq) return;
       const a = p.advice;
       setChildren(advice, h('div', { class: 'card soft tight stack plan-advice' },
         h('p', {}, h('strong', {}, `Suggested: ${a.suggested_per_week} tests a week. `), a.text),
@@ -86,7 +93,6 @@ function setupCard(data, { onDone, onCancel }) {
           ? h('div', {}, h('button', { type: 'button', class: 'small', onclick: () => setPerWeek(a.suggested_per_week) }, `Use ${a.suggested_per_week} a week`))
           : null,
         h('small', { class: 'muted' }, 'A rule of thumb from your recent scores and the time left, not a prediction.')));
-      if (mine !== seq) return;
       const extra = p.dates.length - 12;
       setChildren(preview,
         h('p', {},
@@ -233,6 +239,7 @@ export async function planView(root, ctx) {
   root.append(box);
   let data;
   let mode = 'plan'; // or 'setup'
+  let formShown = false;
   let showAll = false;
   // Built once so a refresh doesn't re-enable a button whose request is still on its way.
   const extraCard = h('div', { class: 'card stack' },
@@ -241,15 +248,20 @@ export async function planView(root, ctx) {
     h('div', { class: 'gen-grid' }, ORDER.map((s) => generateButton(s, ctx, { tile: true }))),
     h('small', { class: 'muted' }, 'Each button has Claude write one new task in that section, of the type you\'ve practised least, then opens it. You\'ll also find it on that section\'s page.'));
 
+  // Keeps the plan's progress current. It never redraws the set-up form: that would wipe the date,
+  // target and tests a week being chosen.
   async function refresh() {
     if (!ctx.active) return;
-    data = await api.get('/api/plan');
-    if (mode === 'plan' || !data.configured) render();
+    const fresh = await api.get('/api/plan');
+    if (!ctx.active || formShown) return;
+    data = fresh;
+    render();
   }
   const setMode = (m) => { mode = m; render(); window.scrollTo(0, 0); };
 
   function render() {
-    if (!data.configured || mode === 'setup') {
+    formShown = !data.configured || mode === 'setup';
+    if (formShown) {
       setChildren(box,
         pageHead('Study plan', 'Full practice tests, scheduled from today until your CELPIP test.', 'plan'),
         setupCard(data, {
