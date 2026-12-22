@@ -15,10 +15,14 @@ function optionCard(opt, { selected = false, onclick = null, tag = null } = {}) 
 
 export function speakingPicture(task) {
   const p = task.payload;
-  if (p.image) return h('img', { class: 'scene-img', src: `/media/images/${encodeURIComponent(p.image)}`, alt: 'Task picture' });
+  if (p.image) {
+    return h('figure', { class: 'scene-figure' },
+      h('img', { class: 'scene-img', src: `/media/images/${encodeURIComponent(p.image)}`, alt: p.scene_description || 'Task picture' }),
+      p.image_by ? h('figcaption', { class: 'muted' }, `Picture made by ${p.image_by}`) : null);
+  }
   if (p.scene_description) {
     return h('div', { class: 'card soft stack' },
-      h('small', { class: 'muted' }, p.image_error ? `Picture unavailable (${p.image_error}). Imagine this scene:` : 'Picture (described in words):'),
+      h('small', { class: 'muted' }, p.image_error ? `No picture this time (${p.image_error}). Imagine this scene:` : 'The picture, described in words. Imagine this scene:'),
       h('p', {}, p.scene_description));
   }
   return null;
@@ -77,7 +81,7 @@ export async function speakingExam(root, ctx, task, spec) {
     stage.replaceChildren(
       h('h2', {}, spec.name), h('p', { class: 'muted' }, times),
       h('p', {}, 'When you press Start, the preparation timer begins. Recording starts automatically after the beep and stops when the speaking time ends.'),
-      h('small', { class: 'muted' }, 'Wrong microphone or too quiet? Test it in ', h('a', { href: '#/settings', onclick: () => { sessionStorage.setItem('celpip-scroll', 'audio-settings'); } }, 'Settings → Audio'), '.'),
+      h('small', { class: 'muted' }, 'Wrong microphone or too quiet? Use Microphone & sound (top right) to choose and test it.'),
       h('div', { class: 'row', style: { justifyContent: 'center' } },
         h('button', { class: 'primary', onclick: begin }, 'Start')));
   }

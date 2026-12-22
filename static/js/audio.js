@@ -17,6 +17,7 @@ export function audioSettings() {
 export function saveAudioSettings(changes) {
   const next = { ...audioSettings(), ...changes };
   localStorage.setItem(key(), JSON.stringify(next));
+  window.dispatchEvent(new CustomEvent('celpip:audio', { detail: next })); // pages apply it to what's playing
   return next;
 }
 

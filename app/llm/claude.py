@@ -150,14 +150,31 @@ def _via_antigravity(system: str, user: str, *, purpose: str, json_schema: dict 
         data = antigravity.run(system, user, model=model, json_schema=json_schema)
     except antigravity.AntigravityError as e:
         raise LLMError(str(e)) from e
+    return data, _record_usage(model or "antigravity (account default)", purpose, _agy_usage(data), provider="antigravity")
+
+
+def _agy_usage(data: dict) -> SimpleNamespace:
     u = data.get("usage") or {}
-    usage = SimpleNamespace(
+    return SimpleNamespace(
         input_tokens=u.get("input_tokens", 0) or 0,
         output_tokens=(u.get("output_tokens", 0) or 0) + (u.get("thinking_tokens", 0) or 0),
         cache_read_input_tokens=u.get("cache_read_tokens", 0) or 0,
         cache_creation_input_tokens=0,
     )
-    return data, _record_usage(model or "antigravity (account default)", purpose, usage, provider="antigravity")
+
+
+def make_image(description: str, *, purpose: str) -> tuple[bytes, str, dict]:
+    """A picture of a scene, made by Gemini's image tool. Only the Gemini backend makes pictures; with Claude,
+    scenes are described in words. Returns (image bytes, file suffix, usage row)."""
+    if backend() != "antigravity":
+        raise LLMError("Pictures are made with Gemini; with Claude the scene is described in words.")
+    try:
+        model = config.get("agy_model") or antigravity.auto_model()
+        data, suffix, result = antigravity.make_image(description, model=model)
+    except antigravity.AntigravityError as e:
+        raise LLMError(str(e)) from e
+    return data, suffix, _record_usage(model or "antigravity (account default)", purpose, _agy_usage(result),
+                                       provider="antigravity")
 
 
 def _json_text(text: str) -> str:

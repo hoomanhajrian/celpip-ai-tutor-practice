@@ -308,3 +308,41 @@ def test_plan_api(fresh_plan):
     assert bank["autofill"] is False
     assert c.post("/api/plan/items/999999/prepare").status_code == 404
     assert c.post("/api/plan/reset").json()["configured"] is False
+
+
+def _graded(section, level, n=5):
+    kind = {"listening": "l1", "reading": "r1", "writing": "w1", "speaking": "s1"}[section]
+    for _ in range(n):
+        db.execute("INSERT INTO attempts(section, kind, overall, status, created_at) VALUES(?,?,?,?,?)",
+                   (section, kind, level, "graded", db.now()))
+
+
+def test_the_suggested_pace_follows_the_target_and_the_time_left(fresh_plan):
+    db.execute("DELETE FROM attempts")
+    first = plan.advice(9, MONDAY + timedelta(days=28), today=MONDAY)
+    assert first["suggested_per_week"] == 3 and first["gap"] is None and "first full test" in first["text"]
+    _graded("listening", 8)
+    _graded("reading", 7)
+    a = plan.advice(9, MONDAY + timedelta(days=28), today=MONDAY)  # Reading is 2 below the target, 4 weeks left
+    assert a["gap"] == 2 and a["suggested_per_week"] == 4 and "Reading" in a["text"] and "Writing, Speaking" in a["text"]
+    assert plan.advice(9, MONDAY + timedelta(days=70), today=MONDAY)["suggested_per_week"] == 2  # plenty of time
+    rushed = plan.advice(10, MONDAY + timedelta(days=14), today=MONDAY)
+    assert rushed["suggested_per_week"] == 6 and "big step" in rushed["text"]
+    assert plan.advice(7, MONDAY + timedelta(days=28), today=MONDAY)["suggested_per_week"] == 2  # already there
+    db.execute("DELETE FROM attempts")
+
+
+def test_setting_up_a_plan_saves_the_target(fresh_plan):
+    from helpers import local_client
+    from app.main import app
+
+    c = local_client(app)
+    day = (date.today() + timedelta(days=30)).isoformat()
+    preview = c.post("/api/plan/preview", json={"test_date": day, "per_week": 3, "target": 7}).json()
+    assert "suggested_per_week" in preview["advice"]
+    assert c.post("/api/plan/setup", json={"test_date": day, "per_week": 3, "target": 13}).status_code == 400
+    try:
+        assert c.post("/api/plan/setup", json={"test_date": day, "per_week": 3, "target": 7}).json()["target"] == 7
+        assert config.get("target_level") == 7
+    finally:
+        config.update({"target_level": 9})

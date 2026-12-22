@@ -2,14 +2,14 @@
 
 `celpip-ai-tutor-practice` (formerly `celpip-claude-tutor-practice`)
 
-A local practice app for all four sections of CELPIP-General, powered by Claude or Gemini and built around a target of level 9 or higher (CLB 9+).
+A local practice app for all four sections of CELPIP-General, powered by Claude or Gemini and built around the level you're aiming for: from CLB 4 to 12, chosen when you set up your study plan.
 
 - **Writing**: Task 1 (email, 27 min) and Task 2 (survey, 26 min). Live countdown, word count, spell-check off (as on the real test), drafts saved automatically.
-- **Speaking**: all 8 tasks plus the practice task, with the official preparation and speaking times. Recording starts automatically after the beep and stops when time runs out. Task 5 includes the choose-then-persuade steps. Tasks 3, 4 and 8 come with a picture that the AI draws.
+- **Speaking**: all 8 tasks plus the practice task, with the official preparation and speaking times. Recording starts automatically after the beep and stops when time runs out. Task 5 includes the choose-then-persuade steps. Tasks 3, 4 and 8 come with a picture: with Gemini, a photo-style picture that Gemini makes; with Claude, the scene described in words.
 - **Reading**: Parts 1–4 with the official question counts and timers, inline drop-down blanks, and the Part 2 diagram drawn as a table.
 - **Listening**: Parts 1–6. The audio is spoken by local Kokoro voices (a different voice for each speaker) and plays once only. Questions are timed.
 - **New tasks on demand**: each section page has a **Generate new … task** button, and the Plan page has one for each of the four sections. Claude writes a new task of the type you've practised least, then opens it. To pick the task type yourself, use the cards on the section page.
-- **Audio settings**: choose your microphone and speakers, set the volume, and test your microphone with a level meter and playback (**Settings → Audio**).
+- **Audio settings**: choose your microphone and speakers, set the volume, and test your microphone with a level meter and playback, in **Settings → Audio** or with the **Microphone & sound** button on each Speaking and Listening test page (just **Sound** on Listening).
 - **Timers**: every timed page has **Start**, **Pause** and **Reset**. While a timer is paused, the task is hidden, so pausing can't buy extra time. In Speaking, Pause also pauses the recording, and Reset deletes it and starts over.
 - **Study plan**: give your test date and how many full practice tests you want a week, and the app schedules full tests until then. Each test has all 20 scored parts in official order (about 3 hours), runs part after part like the real test, and gives you a level for each section at the end. See [The study plan](#the-study-plan).
 - **Guide**: sample answers at levels 5, 7, 9 and 11 for every Writing and Speaking task, with dimension scores, why each sample earns its level and how to reach the next one. Each task also has a template: the structure, a fill-in skeleton and a table showing the same sentence at levels 7, 9 and 11. Reading and Listening get score tables and strategies.
@@ -207,7 +207,8 @@ The app can also use Gemini through Google's official Antigravity CLI (`agy`), s
 Before you choose it:
 - **Google may use what you send.** Under Google's [Antigravity terms](https://antigravity.google/terms/), Google uses prompts and answers (your essays and speech transcripts) to improve its products and models, and people at Google may review them, unless you turn that off with the Enable Telemetry setting in Antigravity.
 - **Each person uses their own Google account.** Google's terms allow running the CLI in headless mode from another program, but not sharing one person's plan between several people. The profile that uses this computer's own sign-ins uses the normal `agy` login. Every other profile signs in with its own Google account: press **Sign in with Google** in **Settings → Status**. The login is kept in the profile's own folder (`data/profiles/<id>/antigravity/`) instead of the system keyring. (**Settings → Status** also shows a terminal command that does the same.) Two profiles on the same Google account are refused. Separate logins work on Linux; on macOS and Windows `agy` always uses the system keychain, so there only the computer's own profile can choose Gemini.
-- **Locked down.** Every call denies all of the CLI's tools (shell commands, file reads and writes, web, MCP), runs from an empty folder (`~/.cache/celpip-ai-tutor-practice/antigravity`) and drops `GEMINI_API_KEY` and Google Cloud settings from its environment, so it always runs on your Google plan. Afterwards the app deletes the call's conversation from `agy`'s local history (`agy conversations clean`), so your essays don't pile up there.
+- **Locked down.** Every call denies all of the CLI's tools (shell commands, file reads and writes, web, MCP), runs from an empty folder (`~/.cache/celpip-ai-tutor-practice/antigravity`) and drops `GEMINI_API_KEY` and Google Cloud settings from its environment, so it always runs on your Google plan. Afterwards the app deletes the call's conversation from `agy`'s local history (`agy conversations clean`), and its folder of files, so your essays don't pile up there.
+- **Pictures for Speaking.** For Speaking Tasks 3, 4 and 8, Gemini makes a photo-style picture of the scene with Antigravity's image tool (about 45 seconds each, from your plan's quota). Those calls may use the image tool; shell commands, file writes, web access and MCP tools stay denied. The app copies the picture into the profile's folder and removes Antigravity's copy. Turn it off in **Settings → Pictures for Speaking Tasks 3, 4 and 8** to have the scene described in words, as it always is with Claude.
 - **Usage limits:** calls count against your plan's Antigravity quota, which refreshes weekly (free) or every few hours (Pro and Ultra). When it runs out, the app says so; background preparation waits and tries again later.
 - **CLI path:** if `agy` isn't on your PATH or in `~/.local/bin`, set `CELPIP_AGY_CLI=/path/to/agy` in `.env`.
 
@@ -240,10 +241,11 @@ Good to know:
 
 ## The study plan
 
-The first time you open the **Plan** page, it asks two things:
+The first time you open the **Plan** page, it asks three things:
 
 - **When is your CELPIP test?**
-- **How many full practice tests a week?** (1 to 7)
+- **What level are you aiming for?** CLB 4 to 12, for every skill. Your dashboard, charts and score reports measure you against it. You can change it later here or in **Settings**.
+- **How many full practice tests a week?** (1 to 7) The form suggests a pace from your recent scores in each skill, the gap to your target and the weeks left: a rule of thumb, not a prediction.
 
 It then schedules full practice tests from today until your test, spread evenly through each week. A preview shows the dates before you confirm. When there's room, the day before your test is left free.
 
@@ -257,7 +259,7 @@ Taking a test works like the real one:
 
 If a part's grading fails (for example, at a usage limit), your answer is kept: **Grade them again** retries it. Grading interrupted by closing the app is retried automatically. A Speaking answer with no speech in it shows **Record again**.
 
-**Change test date or tests a week** (bottom of the Plan page) makes a new schedule. Parts you've taken stay in History. Parts already prepared but not taken are reused.
+**Change target, test date or tests a week** (bottom of the Plan page) makes a new schedule. Parts you've taken stay in History. Parts already prepared but not taken are reused.
 
 **Keep the next 2 tests ready** prepares parts in the background whenever the app is open: one at a time, in test order, with a short pause between them. Topics rotate through 60 everyday themes so tasks don't repeat. Click the button again to pause.
 

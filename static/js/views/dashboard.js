@@ -32,7 +32,7 @@ export async function dashboardView(root) {
   const cats = prog.mistake_categories;
   const maxCat = Math.max(1, ...cats.map((c) => c.n));
   root.append(h('div', { class: 'stack' },
-    pageHead('Your progress', `Target: level ${target} in every skill (CLB ${target}).`),
+    pageHead('Your progress', h('span', {}, `Target: level ${target} in every skill (CLB ${target}). `, h('a', { href: '#/settings', onclick: () => sessionStorage.setItem('celpip-scroll', 'target-level') }, 'Change'))),
     ...warnings,
     planCard(planData),
     h('div', { class: 'grid sections' }, cards),

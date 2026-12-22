@@ -82,16 +82,6 @@ requirements: 2-4 short items describing what a complete answer must do for this
 For tasks without images, scene_description = "". For tasks other than 5 and 6, options = [] and third_option = null.
 """
 
-SVG_SYSTEM = """You are an illustrator who draws clear, friendly flat-style scenes as SVG for an English speaking test.
-Output ONLY a complete SVG document, nothing before or after it. Requirements:
-- <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500"> with a full background.
-- Draw every person, object and action listed in the description so a test-taker can talk about each one; make actions
-  recognizable (poses, props), give people varied clothing colours, add setting details (sky, buildings, furniture, signs).
-- Simple shapes (rect, circle, ellipse, path, polygon, line, text). You may use <g> and <defs> gradients.
-- No <script>, no event handlers, no <foreignObject>, no external images, links or fonts. Text only for short signs.
-- Keep it under about 400 elements."""
-
-
 def reading_system(kind: str) -> str:
     part = READING_PARTS[kind]
     n = part["questions"]

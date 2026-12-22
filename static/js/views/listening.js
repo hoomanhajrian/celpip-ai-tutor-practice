@@ -40,7 +40,10 @@ export async function listeningExam(root, ctx, task, spec) {
   let timer = null;
   let audio = null;
   let finished = false;
-  ctx.onCleanup(() => { timer?.stop(); audio?.pause(); if ('speechSynthesis' in window) speechSynthesis.cancel(); });
+  // A change in the Sound panel applies to the recording that's playing.
+  const onAudio = (e) => { if (audio) applyOutput(audio, e.detail); };
+  window.addEventListener('celpip:audio', onAudio);
+  ctx.onCleanup(() => { timer?.stop(); audio?.pause(); if ('speechSynthesis' in window) speechSynthesis.cancel(); window.removeEventListener('celpip:audio', onAudio); });
 
   function intro() {
     stage.replaceChildren(h('div', { class: 'card stack' },

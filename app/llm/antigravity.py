@@ -24,7 +24,11 @@ Each call sends one prompt on stdin (stream-json), constrains the answer with --
 from an empty working folder of its own with every tool denied: no shell commands, file reads or
 writes, web access or MCP tools. Slash commands are off. API-key and Google Cloud variables are
 removed from the environment, so calls always use the signed-in Google plan. Afterwards the call's
-conversation is deleted from agy's local history.
+conversation is deleted from agy's local history, with its folder of files.
+
+Pictures for Speaking Tasks 3, 4 and 8 (make_image): the same, except that the image tool may run. It saves its
+picture in agy's own folder for the conversation (~/.gemini/antigravity-cli/brain/<conversation>/), which
+the app reads, copies into the profile's images and then removes.
 """
 
 import json
@@ -291,10 +295,22 @@ def _error_message(text: str, home: Path | None = None) -> str:
     return f"Antigravity error: {text[:500]}"
 
 
-def forget(conversation_id, home: Path | None = None) -> None:
+_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+IMAGE_TYPES = {b"\xff\xd8\xff": ".jpg", b"\x89PNG\r\n\x1a\n": ".png", b"RIFF": ".webp"}
+MAX_IMAGE_BYTES = 15 * 1024 * 1024
+
+
+def _brain(home: Path | None) -> Path:
+    """Where agy keeps each conversation's files, including the pictures its image tool makes."""
+    return (home or Path.home()) / ".gemini" / "antigravity-cli" / "brain"
+
+
+def forget(conversation_id, home: Path | None = None, related=(), since: float | None = None) -> None:
     """Delete the call's conversation from agy's local history (`agy conversations clean`), so a user's
-    essays don't pile up there; the app keeps its own copy. Best effort. (Google's own use of what was
-    sent is governed by its terms and the Enable Telemetry setting, not by this.)"""
+    essays don't pile up there; the app keeps its own copy. `agy conversations clean` leaves the
+    conversation's folder of files behind, so the folders of this call's conversations (and of its
+    sub-conversations, `related`) are removed too, if they were made during this call (`since`). Best effort.
+    (Google's own use of what was sent is governed by its terms and the Enable Telemetry setting, not by this.)"""
     if not conversation_id or not re.fullmatch(r"[A-Za-z0-9_\-]{1,128}", str(conversation_id)):
         return
     try:
@@ -302,10 +318,16 @@ def forget(conversation_id, home: Path | None = None) -> None:
                        text=True, timeout=60, env=child_env(home), stdin=subprocess.DEVNULL, cwd=work_dir(home))
     except (OSError, subprocess.SubprocessError):
         pass
+    brain = _brain(home)
+    for cid in {str(conversation_id), *related}:
+        folder = brain / cid
+        if (_UUID.fullmatch(cid) and folder.is_dir() and folder.parent == brain
+                and (since is None or folder.stat().st_mtime >= since - 5)):
+            shutil.rmtree(folder, ignore_errors=True)
 
 
-def run(system: str, user: str, *, model: str | None, json_schema: dict | None = None) -> dict:
-    """One headless call. Returns the CLI's result envelope (with `structured_output` when a schema is given)."""
+def _call(prompt: str, settings: str, *, model: str | None, json_schema: dict | None = None) -> tuple[dict, str, float]:
+    """One headless agy run for this profile. Returns (result envelope, raw output, start time)."""
     require_ready()
     home = own_home()
     model = model or auto_model()
@@ -314,7 +336,7 @@ def run(system: str, user: str, *, model: str | None, json_schema: dict | None =
         "--print=",
         "--input-format", "stream-json",
         "--output-format", "stream-json",
-        "--settings", run_settings(home),
+        "--settings", settings,
         "--disable-slash-commands",
         "--print-timeout", f"{TIMEOUT_SECONDS // 60}m",
     ]
@@ -322,8 +344,8 @@ def run(system: str, user: str, *, model: str | None, json_schema: dict | None =
         cmd += ["--model", model]
     if json_schema is not None:
         cmd += ["--json-schema", json.dumps(json_schema)]
-    prompt = f"{_FRAME}{system}\n\n----------\n\n{user}"
     line = json.dumps({"event": "user", "message": {"content": prompt}}) + "\n"
+    started = time.time()
     try:
         proc = subprocess.run(cmd, input=line, capture_output=True, text=True, timeout=TIMEOUT_SECONDS + 60,
                               env=child_env(home), cwd=work_dir(home))
@@ -340,11 +362,73 @@ def run(system: str, user: str, *, model: str | None, json_schema: dict | None =
             continue
         if isinstance(event, dict) and event.get("event") == "result":
             result = event["result"] if isinstance(event.get("result"), dict) else event
-    if result is not None:
-        forget(result.get("conversation_id"), home)
     if result is None:
         tail = (proc.stderr or proc.stdout or "").strip()[-400:]
         raise AntigravityError(_error_message(tail or f"no answer (exit code {proc.returncode})", home))
     if result.get("status") != "SUCCESS":
+        forget(result.get("conversation_id"), home, set(_UUID.findall(proc.stdout or "")), started)
         raise AntigravityError(_error_message(str(result.get("error") or result.get("status") or "unknown error"), home))
+    return result, proc.stdout or "", started
+
+
+def run(system: str, user: str, *, model: str | None, json_schema: dict | None = None) -> dict:
+    """One headless call. Returns the CLI's result envelope (with `structured_output` when a schema is given)."""
+    home = own_home()
+    result, out, started = _call(f"{_FRAME}{system}\n\n----------\n\n{user}", run_settings(home), model=model,
+                                 json_schema=json_schema)
+    forget(result.get("conversation_id"), home, set(_UUID.findall(out)), started)
     return result
+
+
+def image_settings(home: Path | None = None) -> str:
+    """Like run_settings, but the image tool may run (it saves its picture in agy's own folder, not through
+    the file tools). Shell commands, file writes, web access and MCP tools stay denied."""
+    return json.dumps({
+        "toolPermission": "request-review",
+        "agentMode": "",
+        "permissions": {"deny": ["write_file(*)", "read_url(*)", "execute_url(*)", "command(*)", "mcp(*)"]},
+        "enableTerminalSandbox": True,
+        "allowNonWorkspaceAccess": False,
+        "disableSlashCommands": True,
+        "trustedWorkspaces": [str(work_dir(home))],
+    })
+
+
+IMAGE_PROMPT = (
+    "Use your image generation tool exactly once to create one realistic, photo-style picture of the scene below, "
+    "in landscape format, for an English speaking test: every person, animal and object in the description must be "
+    "clearly visible, and the picture must contain no text or captions. Don't save, copy, convert or open the file "
+    "afterwards: the app collects it by itself. When the picture is made, reply with just DONE.\n\nScene: ")
+
+
+def _image_kind(data: bytes) -> str | None:
+    for magic, suffix in IMAGE_TYPES.items():
+        if data.startswith(magic) and (suffix != ".webp" or data[8:12] == b"WEBP"):
+            return suffix
+    return None
+
+
+def make_image(description: str, *, model: str | None = None) -> tuple[bytes, str, dict]:
+    """A picture of the scene from Gemini's image tool (through agy). Returns (image bytes, file suffix, result)."""
+    home = own_home()
+    result, out, started = _call(IMAGE_PROMPT + description.strip(), image_settings(home), model=model)
+    ids = {str(result.get("conversation_id") or ""), *_UUID.findall(out)}
+    brain = _brain(home)
+    found = []
+    for cid in ids:
+        folder = brain / cid
+        if _UUID.fullmatch(cid) and folder.is_dir():
+            found += [f for f in folder.iterdir() if f.is_file() and f.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")
+                      and f.stat().st_mtime >= started - 5]
+    data, suffix = None, None
+    for f in sorted(found, key=lambda f: f.stat().st_mtime, reverse=True):  # the last picture it made
+        if f.stat().st_size <= MAX_IMAGE_BYTES:
+            candidate = f.read_bytes()
+            suffix = _image_kind(candidate)
+            if suffix:
+                data = candidate
+                break
+    forget(result.get("conversation_id"), home, ids - {""}, started)
+    if data is None:
+        raise AntigravityError("Gemini didn't make a picture this time (the scene is described in words instead).")
+    return data, suffix, result

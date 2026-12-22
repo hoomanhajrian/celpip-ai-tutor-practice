@@ -19,6 +19,7 @@ def get_plan():
 class PlanIn(BaseModel):
     test_date: str  # YYYY-MM-DD
     per_week: int
+    target: int | None = None  # the CLB level you're aiming for (4-12)
 
 
 def _parse(body: PlanIn) -> tuple[date, list[date]]:
@@ -26,6 +27,8 @@ def _parse(body: PlanIn) -> tuple[date, list[date]]:
         test_date = date.fromisoformat(body.test_date)
     except ValueError:
         raise HTTPException(400, "Choose your test date.") from None
+    if body.target is not None and body.target not in plan.TARGET_LEVELS:
+        raise HTTPException(400, "Choose a target level from 4 to 12.")
     try:
         return test_date, plan.schedule(date.today(), test_date, body.per_week)
     except ValueError as e:
@@ -36,13 +39,17 @@ def _parse(body: PlanIn) -> tuple[date, list[date]]:
 def preview(body: PlanIn):
     """The test dates a plan would get, without saving anything."""
     test_date, dates = _parse(body)
+    target = body.target or config.get("target_level")
     return {"dates": [d.isoformat() for d in dates], "count": len(dates),
-            "rest_day": (test_date - date.today()).days >= 3, "parts_per_test": len(plan.FULL_TEST)}
+            "rest_day": (test_date - date.today()).days >= 3, "parts_per_test": len(plan.FULL_TEST),
+            "advice": plan.advice(target, test_date)}
 
 
 @router.post("/setup")
 def setup(body: PlanIn):
     test_date, _ = _parse(body)
+    if body.target is not None:
+        config.update({"target_level": body.target})  # the dashboard, charts and score reports use it too
     plan.create_plan(test_date, body.per_week)
     plan.wake()
     return plan.overview()

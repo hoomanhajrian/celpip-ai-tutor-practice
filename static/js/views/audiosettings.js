@@ -1,11 +1,14 @@
 // Settings → Audio: microphone, speakers, volume and a sound check. Saved in this browser, for this profile.
+// The same controls open from an "Audio" button on the Listening and Speaking test pages.
 import { applyOutput, audioSettings, canChooseOutput, listDevices, micConstraints, saveAudioSettings } from '../audio.js';
 import { h, setChildren, toast } from '../dom.js';
+import { icon } from '../icons.js';
 import { beep, Recorder, resetAudioOutput } from '../recorder.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export function audioCard() {
+// compact: the quick panel on a test page (input: show the microphone; output: show speakers and volume).
+export function audioCard({ compact = false, input = true, output = true } = {}) {
   let s = audioSettings();
   const inputSel = h('select', { id: 'audio-input', onchange: (e) => save({ input: e.target.value }) });
   const outputSel = h('select', { id: 'audio-output', onchange: (e) => save({ output: e.target.value }), disabled: !canChooseOutput });
@@ -100,23 +103,63 @@ export function audioCard() {
 
   const field = (label, control, note) => h('label', { class: 'field' }, label, control, note ? h('small', { class: 'muted' }, note) : null);
   fill().catch(() => {});
-  if (navigator.mediaDevices?.addEventListener) navigator.mediaDevices.addEventListener('devicechange', () => fill().catch(() => {}));
+  if (navigator.mediaDevices?.addEventListener) {
+    const onChange = () => {
+      if (!inputSel.isConnected && !outputSel.isConnected) navigator.mediaDevices.removeEventListener('devicechange', onChange);
+      else fill().catch(() => {});
+    };
+    navigator.mediaDevices.addEventListener('devicechange', onChange);
+  }
 
+  const micPart = h('div', { class: 'stack' },
+    field('Microphone (Speaking)', inputSel),
+    allowBox,
+    h('label', { class: 'check', for: 'audio-processing' }, processing,
+      h('span', {}, 'Clean up the sound', h('br'), h('small', { class: 'muted' },
+        'Echo cancellation, noise suppression and automatic level. Turn it off if your voice sounds cut off or muffled in the test.'))),
+    h('div', { class: 'row' }, testBtn, testStatus),
+    meter,
+    compact ? h('small', { class: 'muted' }, 'A different microphone is used from the next recording.') : null);
+  const outPart = h('div', { class: 'stack' },
+    field('Speakers or headphones (Listening, beeps, playback)', outputSel,
+      canChooseOutput ? null : 'This browser always uses the computer\'s default output; change it in your computer\'s sound settings, or use Chrome or Edge.'),
+    field('Volume', h('div', { class: 'row' }, volume, volumeLabel), 'For Listening, the beeps and playing back your answers. Your computer\'s volume still applies.'),
+    h('div', { class: 'row' }, soundBtn));
+  const parts = h('div', { class: input && output ? 'grid two' : 'stack' }, input ? micPart : null, output ? outPart : null);
+
+  if (compact) {
+    return h('div', { class: 'stack' }, parts,
+      h('small', { class: 'muted' }, 'Saved in this browser, for this profile; changes apply straight away. ',
+        h('a', { href: '#/settings', onclick: () => sessionStorage.setItem('celpip-scroll', 'audio-settings') }, 'All settings')));
+  }
   return h('div', { class: 'card stack', id: 'audio-settings' },
     h('h2', {}, 'Audio'),
     h('small', { class: 'muted' }, 'Saved in this browser, for this profile. Your recordings stay on this computer.'),
-    h('div', { class: 'grid two' },
-      h('div', { class: 'stack' },
-        field('Microphone (Speaking)', inputSel),
-        allowBox,
-        h('label', { class: 'check', for: 'audio-processing' }, processing,
-          h('span', {}, 'Clean up the sound', h('br'), h('small', { class: 'muted' },
-            'Echo cancellation, noise suppression and automatic level. Turn it off if your voice sounds cut off or muffled in the test.'))),
-        h('div', { class: 'row' }, testBtn, testStatus),
-        meter),
-      h('div', { class: 'stack' },
-        field('Speakers or headphones (Listening, beeps, playback)', outputSel,
-          canChooseOutput ? null : 'This browser always uses the computer\'s default output; change it in your computer\'s sound settings, or use Chrome or Edge.'),
-        field('Volume', h('div', { class: 'row' }, volume, volumeLabel), 'For Listening, the beeps and playing back your answers. Your computer\'s volume still applies.'),
-        h('div', { class: 'row' }, soundBtn))));
+    parts);
+}
+
+// "Audio" on a Listening or Speaking test page: the settings that matter there, without leaving the test.
+export function audioQuickButton(section) {
+  const speaking = section === 'speaking';
+  const wrap = h('div', { class: 'audio-quick' });
+  let panel = null;
+  const btn = h('button', {
+    class: 'small', type: 'button', 'aria-expanded': 'false',
+    title: speaking ? 'Microphone, speakers and volume' : 'Speakers and volume',
+    onclick: () => {
+      if (panel) {
+        panel.remove();
+        panel = null;
+      } else {
+        panel = h('div', { class: 'card stack audio-quick-card' },
+          h('div', { class: 'row spread' }, h('h3', {}, 'Audio'),
+            h('button', { class: 'ghost small', type: 'button', onclick: () => btn.click() }, 'Close')),
+          audioCard({ compact: true, input: speaking, output: true }));
+        wrap.append(panel);
+      }
+      btn.setAttribute('aria-expanded', String(!!panel));
+    },
+  }, icon('speaker'), speaking ? 'Microphone & sound' : 'Sound');
+  wrap.prepend(btn);
+  return wrap;
 }
