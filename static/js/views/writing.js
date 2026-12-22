@@ -3,6 +3,7 @@ import { confirmDialog, h, overlay, paragraphs, toast } from '../dom.js';
 import { Stopwatch } from '../timer.js';
 import { nextPart, partOfRun } from '../testrun.js';
 import { timedControls } from '../timercontrols.js';
+import { spellChecked } from '../spellcheck.js';
 
 const countWords = (text) => (text.match(/\S+/g) || []).filter((t) => /[A-Za-z0-9]/.test(t)).length;
 
@@ -23,8 +24,12 @@ export async function writingExam(root, ctx, task, spec) {
   const draftKey = `draft_${currentProfile()?.id}_task_${task.id}`; // task numbers are per profile
   const work = h('div', { class: 'pausable' }); // the prompt and editor, locked while the timer is paused
   const wcEl = h('span', { class: 'wordcount' }, '0 words');
+  // The real test's spell checker only (static/js/spellcheck.js): the browser's own checker, phone
+  // keyboards' corrections and capitals, writing suggestions and grammar extensions are all turned off.
   const textarea = h('textarea', {
-    class: 'essay', spellcheck: 'false', autocomplete: 'off', autocorrect: 'off', autocapitalize: 'sentences',
+    class: 'essay', spellcheck: 'false', autocomplete: 'off', autocorrect: 'off', autocapitalize: 'off',
+    writingsuggestions: 'false', 'data-gramm': 'false', 'data-gramm_editor': 'false', 'data-enable-grammarly': 'false',
+    'data-lt-active': 'false', 'aria-label': 'Your answer',
     placeholder: task.kind === 'w1' ? 'Dear …,' : 'I prefer Option …',
   });
   // A draft saved before profiles existed belongs to the profile that kept this computer's data: move it over.
@@ -111,7 +116,9 @@ export async function writingExam(root, ctx, task, spec) {
     h('div', { class: 'split' },
       h('div', { class: 'sticky' }, writingPromptCard(task, spec)),
       h('div', { class: 'card stack' },
-        textarea,
-        h('div', { class: 'row spread' }, wcEl, h('small', { class: 'muted' }, 'Spell-check is off, as on the real test. Your draft autosaves.')))));
+        spellChecked(textarea),
+        h('div', { class: 'row spread' }, wcEl, h('small', { class: 'muted' },
+          'Spell check as on the real test: click a word underlined in red for suggestions. Nothing is corrected for you, '
+          + "and grammar, punctuation and capitals aren't checked. Your draft autosaves.")))));
   textarea.focus();
 }
