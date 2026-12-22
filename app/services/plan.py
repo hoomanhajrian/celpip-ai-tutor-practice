@@ -8,16 +8,23 @@ is room, the day before the real test is left free.
 
 In the database a test is a row of plan_tests, and plan_items.day holds the test number.
 
+Before a test, "Start" writes all its parts first (prepare_test: a background job, PREPARE_WORKERS
+parts at a time, in test order), so the test then runs part after part without waiting. During the
+test, Writing and Speaking are graded in the background; scores stay hidden until every part is
+submitted, then the test's page shows them together, like the real test's score report.
+
 The filler thread generates the parts of the next PREPARE_AHEAD unfinished tests, one at a time and
 in order, while the app is running and "bank_autofill" is on. It pauses when Claude reports a usage
 or rate limit and tries again later.
 """
 
+import contextvars
 import logging
 import math
 import statistics
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta, timezone
 
 from .. import config, db, profiles
@@ -31,6 +38,7 @@ log = logging.getLogger("celpip.plan")
 FULL_TEST = [*LISTENING_PARTS, *READING_PARTS, *WRITING_TASKS, *(k for k in SPEAKING_TASKS if k != "s0")]
 SECTION_ORDER = ["listening", "reading", "writing", "speaking"]
 PREPARE_AHEAD = 2  # tests kept ready by the background preparation
+PREPARE_WORKERS = 3  # parts written at the same time when a whole test is prepared
 MAX_DAYS_AHEAD = 366
 MAX_FAILURES = 3
 
@@ -92,13 +100,14 @@ def clear_plan() -> None:
 # ---------------- reading the plan ----------------
 
 def items(test: int | None = None) -> list[dict]:
-    """Plan parts with their task and the latest attempt that didn't fail."""
+    """Plan parts with their task and its latest attempt. An attempt whose grading failed still counts as
+    taken: the answer is kept, and its grading can be retried."""
     rows = db.query(
         "SELECT p.id, p.day test, p.slot, p.kind, p.task_id, p.failures, t.status task_status, t.title, "
-        "a.id attempt_id, a.status attempt_status, a.overall level, "
+        "a.id attempt_id, a.status attempt_status, a.error attempt_error, a.overall level, "
         "json_extract(a.result, '$.correct') correct, json_extract(a.result, '$.total') total "
         "FROM plan_items p LEFT JOIN tasks t ON t.id = p.task_id "
-        "LEFT JOIN attempts a ON a.id = (SELECT MAX(b.id) FROM attempts b WHERE b.task_id = p.task_id AND b.status != 'failed') "
+        "LEFT JOIN attempts a ON a.id = (SELECT MAX(b.id) FROM attempts b WHERE b.task_id = p.task_id) "
         "WHERE ? IS NULL OR p.day = ? ORDER BY p.day, p.slot",
         (test, test),
     )
@@ -107,6 +116,9 @@ def items(test: int | None = None) -> list[dict]:
         r["name"] = spec_for(r["kind"])["name"]
         r["submitted"] = r["attempt_id"] is not None
         r["done"] = r["attempt_status"] == "graded"
+        r["grading_failed"] = r["attempt_status"] == "failed"
+        # Nothing to grade (no speech in the recording): the part has to be taken again.
+        r["retake"] = r["grading_failed"] and "no speech" in (r["attempt_error"] or "").lower()
         r["level"] = int(r["level"]) if r["done"] and r["level"] is not None else None
         if r["task_id"] is None:
             r["task_status"] = None
@@ -114,14 +126,16 @@ def items(test: int | None = None) -> list[dict]:
 
 
 def _section_results(parts: list[dict]) -> dict:
-    """Per-section score for one test, once every part of the section is graded."""
+    """Per-section score for one test. Like the real test, scores show only once the whole test has been
+    taken (and each section's parts are graded), not between sections."""
+    whole_test_taken = bool(parts) and all(i["submitted"] for i in parts)
     out = {}
     for section in SECTION_ORDER:
         its = [i for i in parts if i["section"] == section]
         graded = [i for i in its if i["done"]]
         res = {"parts": len(its), "submitted": sum(i["submitted"] for i in its), "graded": len(graded),
-               "level": None, "label": None}
-        if its and len(graded) == len(its):
+               "failed": sum(i["grading_failed"] for i in its), "level": None, "label": None}
+        if whole_test_taken and its and len(graded) == len(its):
             if section in ("listening", "reading"):
                 correct, total = sum(i["correct"] or 0 for i in its), sum(i["total"] or 0 for i in its)
                 lvl = scoring.objective_level(section, correct, total)
@@ -144,6 +158,7 @@ def _test_summary(n: int, day: str, parts: list[dict], today: date) -> dict:
         status = "in_progress" if submitted else "not_started"
     return {
         "n": n, "date": day, "status": status, "parts": len(parts), "submitted": submitted, "graded": graded,
+        "failed": sum(i["grading_failed"] for i in parts),
         "ready": sum(i["task_status"] == "ready" for i in parts),
         "overdue": status in ("not_started", "in_progress") and day < today.isoformat(),
         "sections": _section_results(parts),
@@ -164,7 +179,11 @@ def detail(n: int, today: date | None = None) -> dict:
     if not row:
         raise KeyError(n)
     parts = items(n)
-    return {**_test_summary(n, row["date"], parts, today or date.today()), "items": parts,
+    summary = _test_summary(n, row["date"], parts, today or date.today())
+    if summary["status"] in ("not_started", "in_progress"):
+        for i in parts:  # no scores between parts, like the real test
+            i.update(level=None, correct=None, total=None)
+    return {**summary, "items": parts, "preparing": preparing(n),
             "total_tests": db.query_one("SELECT COUNT(*) n FROM plan_tests")["n"], "target": config.get("target_level")}
 
 
@@ -212,6 +231,22 @@ def _drop_failed(item_id: int, task_id: int, count_failure: bool = True) -> None
                "AND NOT EXISTS (SELECT 1 FROM attempts WHERE task_id=?)", (task_id, task_id))
 
 
+_claim_lock = threading.Lock()
+
+
+def _claim(item_id: int) -> int | None:
+    """Give a plan part a new task to write, unless it's ready or being written already (by the filler, a
+    test's preparation or a click). Returns the new task's id, or None."""
+    with _claim_lock:
+        item = db.query_one("SELECT p.kind, p.task_id, t.status FROM plan_items p LEFT JOIN tasks t ON t.id=p.task_id "
+                            "WHERE p.id=?", (item_id,))
+        if not item or item["status"] in ("ready", "generating"):
+            return None
+        if item["task_id"]:
+            _drop_failed(item_id, item["task_id"], count_failure=False)
+        return _assign_new_task(item_id, item["kind"])
+
+
 def prepare_item(item_id: int) -> dict:
     """For "Prepare now" and the test runner: returns {task_id} if ready, else starts a job and returns {task_id, job_id}."""
     from . import jobs
@@ -224,11 +259,121 @@ def prepare_item(item_id: int) -> dict:
         return {"task_id": item["task_id"]}
     if item["task_status"] == "generating":  # already being prepared (by the filler or an earlier click)
         return {"task_id": item["task_id"], "busy": True}
-    if item["task_id"] and item["task_status"] == "failed":
-        _drop_failed(item_id, item["task_id"], count_failure=False)
-    task_id = _assign_new_task(item_id, item["kind"])
+    task_id = _claim(item_id)
+    if task_id is None:  # claimed by someone else just now
+        fresh = db.query_one("SELECT task_id FROM plan_items WHERE id=?", (item_id,))
+        return {"task_id": fresh["task_id"], "busy": True}
     job_id = jobs.start(f"generate-{item['kind']}", generation.run_generation, item["kind"], task_id)
     return {"task_id": task_id, "job_id": job_id}
+
+
+# ---------------- preparing a whole test ----------------
+
+_preparing: dict[tuple[str | None, int], str] = {}  # (profile id, test number) -> job id
+
+
+def _profile_key(n: int) -> tuple[str | None, int]:
+    p = profiles.current()
+    return (p["id"] if p else None, n)
+
+
+def preparing(n: int) -> dict | None:
+    """The state of test n's preparation, if one was started since the app started."""
+    from . import jobs
+
+    job_id = _preparing.get(_profile_key(n))
+    job = jobs.get(job_id) if job_id else None
+    if not job:
+        return None
+    return {"job_id": job_id, "status": job["status"], "progress": job["progress"], "message": job["message"],
+            "error": job.get("error")}
+
+
+def prepare_test(n: int) -> dict:
+    """Write every part of test n that isn't ready yet, as one background job. Returns its job id (the
+    running one, if it's already being prepared)."""
+    from . import jobs
+
+    if not db.query_one("SELECT 1 FROM plan_tests WHERE n=?", (n,)):
+        raise KeyError(n)
+    key = _profile_key(n)
+    with _lock:
+        current = preparing(n)
+        if current and current["status"] == "running":
+            return {"job_id": current["job_id"]}
+        job_id = jobs.start(f"prepare-test-{n}", _prepare_test, n)
+        _preparing[key] = job_id
+    return {"job_id": job_id}
+
+
+class _Quiet:
+    def progress(self, fraction: float, message: str) -> None:  # parts report together, not one by one
+        pass
+
+
+def _wait_ready(item_id: int, stop: threading.Event, timeout: float = 20 * 60) -> None:
+    end = time.monotonic() + timeout
+    while not stop.is_set() and time.monotonic() < end:
+        row = db.query_one("SELECT t.status FROM plan_items p LEFT JOIN tasks t ON t.id=p.task_id WHERE p.id=?", (item_id,))
+        if not row or row["status"] != "generating":
+            return
+        time.sleep(2)
+
+
+def _prepare_test(job, n: int) -> dict:
+    parts = items(n)
+    total = len(parts)
+    todo = [i for i in parts if i["task_status"] != "ready"]
+    stop = threading.Event()
+    problems: list[str] = []
+
+    def ready_count() -> int:
+        return sum(i["task_status"] == "ready" for i in items(n))
+
+    def one(item: dict) -> None:
+        name = spec_for(item["kind"])["name"]
+        for attempt in range(2):  # one retry: a set that fails its quality checks usually passes the next time
+            if stop.is_set():
+                return
+            task_id = _claim(item["id"])
+            if task_id is None:  # ready, or being written elsewhere: wait for that one
+                _wait_ready(item["id"], stop)
+                return
+            try:
+                generation.run_generation(_Quiet(), item["kind"], task_id)
+                return
+            except db.ProfileGone:
+                stop.set()
+                return
+            except Exception as e:  # noqa: BLE001 - reported below
+                msg = str(e)
+                pause = _pause_for(msg)
+                _drop_failed(item["id"], task_id, count_failure=not pause)
+                if pause:  # usage limit, not signed in...: stop, the other parts would fail the same way
+                    problems.append(msg)
+                    stop.set()
+                    return
+                if attempt == 1:
+                    problems.append(f"{name}: {msg}")
+
+    job.progress(ready_count() / total, f"{ready_count()} of {total} parts ready. Writing the rest…")
+    with ThreadPoolExecutor(max_workers=PREPARE_WORKERS) as pool:
+        # In test order, so the first parts are ready first.
+        futures = [pool.submit(contextvars.copy_context().run, one, i) for i in todo]
+        for _f in as_completed(futures):
+            ready = ready_count()
+            job.progress(ready / total, f"{ready} of {total} parts ready" + ("…" if ready < total else "."))
+    ready = ready_count()
+    if ready < total:
+        raise RuntimeError(problems[0] if problems else f"{total - ready} part(s) couldn't be written. Try again.")
+    return {"ready": ready, "total": total}
+
+
+def retry_grading(n: int) -> list[str]:
+    """Grade again the parts of test n whose grading failed (for example after a usage limit or a restart)."""
+    from . import grading
+
+    return [grading.restart(i["attempt_id"]) for i in items(n) if i["grading_failed"] and not i["retake"]]
 
 
 # ---------------- background filler ----------------
@@ -340,11 +485,11 @@ def _step() -> float:
     if not item:
         st["current"] = st["message"] = None
         return 600
-    if item["task_id"]:  # e.g. interrupted by a restart
-        _drop_failed(item["id"], item["task_id"], count_failure=False)
+    task_id = _claim(item["id"])  # also clears a part interrupted by a restart
+    if task_id is None:  # a test's preparation took it just now
+        return 5
     label = f"Test {item['day']} · {spec_for(item['kind'])['name']}"
     st.update(item_id=item["id"], current=label, message="Starting…")
-    task_id = _assign_new_task(item["id"], item["kind"])
     try:
         generation.run_generation(_Progress(label, st), item["kind"], task_id)
         st["last_error"] = None

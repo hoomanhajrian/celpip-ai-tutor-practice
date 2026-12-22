@@ -249,13 +249,17 @@ It then schedules full practice tests from today until your test, spread evenly 
 
 Each full test is the real test's 20 scored parts in official order: Listening Parts 1–6, Reading Parts 1–4, Writing Tasks 1–2 and Speaking Tasks 1–8. It takes about 3 hours.
 
-- **Start Test N** takes the test like the real one. Each part opens as soon as you submit the one before, and a strip at the top shows where you are. Writing and Speaking are graded in the background while you go on. Scores wait until the end: each section gets a level on the test's page (Listening and Reading from your total correct answers, Writing and Speaking from the average of their tasks). You can stop between parts and continue later, or choose **Leave test mode** to see one part's results straight away.
-- **Change test date or tests a week** (bottom of the Plan page) makes a new schedule. Parts you've taken stay in History. Parts already prepared but not taken are reused.
+Taking a test works like the real one:
 
-Claude writes each part the first time it's needed, which takes 10 seconds to 2 minutes. There are two ways to get parts ready:
+1. **Get it ready.** **Start Test N** first writes all 20 parts (usually 5 to 15 minutes), so the test then runs without waiting. The test's page shows the progress. Parts are written three at a time and in test order. Listening takes longest because its audio is made on your computer. You can leave the page while it works. **Start now anyway** starts earlier, and the remaining parts keep being written ahead of you.
+2. **Take it.** Each part opens as soon as you submit the one before, and a strip at the top shows where you are. Writing and Speaking are graded in the background while you go on. No scores show between parts or sections. You can stop between parts and continue later, or choose **Leave test mode** to see one part's results straight away.
+3. **Get your score report.** After the last part, the test's page shows the scoring progress, then your **score report**: a level for each section (Listening and Reading from your total correct answers, Writing and Speaking from the average of their tasks), how many skills reached your target, and your weakest skill. **Get Test N+1 ready** prepares the next test.
 
-- **Prepare now** on any part writes just that one.
-- **Keep the next 2 tests ready** prepares parts in the background while the app is open: one at a time, in test order, with a short pause between them. Topics rotate through 60 everyday themes so tasks don't repeat. Click the button again to pause.
+If a part's grading fails (for example, at a usage limit), your answer is kept: **Grade them again** retries it. Grading interrupted by closing the app is retried automatically. A Speaking answer with no speech in it shows **Record again**.
+
+**Change test date or tests a week** (bottom of the Plan page) makes a new schedule. Parts you've taken stay in History. Parts already prepared but not taken are reused.
+
+**Keep the next 2 tests ready** prepares parts in the background whenever the app is open: one at a time, in test order, with a short pause between them. Topics rotate through 60 everyday themes so tasks don't repeat. Click the button again to pause.
 
 With the Claude Code backend, background preparation uses your Claude plan's allowance (the same allowance as your Claude chats). Each full test needs about 20 generations plus 10 gradings. When the plan's usage limit is reached, preparation pauses and tries again later on its own. If you need your allowance for other work, pause it on the Plan page.
 

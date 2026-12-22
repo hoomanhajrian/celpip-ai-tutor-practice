@@ -119,11 +119,97 @@ def test_test_status_and_section_scores(fresh_plan):
     assert t["status"] == "done" and t["sections"]["speaking"]["level"] == 8
 
 
-def test_failed_grading_does_not_count_as_taken(fresh_plan):
+def test_no_scores_until_the_whole_test_is_taken(fresh_plan):
+    """Like the real test: finishing Listening doesn't show its level; the scores come together at the end."""
+    plan.create_plan(MONDAY + timedelta(days=28), 3, today=MONDAY)
+    parts = _fill_test(1)
+    for it in parts[:10]:  # Listening and Reading taken
+        _attempt(it["task_id"], it["kind"], overall=9, correct=7, total=8)
+    t = plan.detail(1, today=MONDAY)
+    assert t["status"] == "in_progress" and t["sections"]["listening"]["level"] is None
+    assert all(i["level"] is None and i["correct"] is None for i in t["items"])  # not even per part
+    assert plan.overview(today=MONDAY)["tests"][0]["sections"]["reading"]["level"] is None
+    for it in parts[10:]:
+        _attempt(it["task_id"], it["kind"], overall=8)
+    t = plan.detail(1, today=MONDAY)
+    assert t["status"] == "done" and t["sections"]["listening"]["level"] is not None
+    assert t["items"][0]["correct"] == 7
+
+
+def test_failed_grading_keeps_the_answer_and_can_be_retried(fresh_plan, monkeypatch):
+    from app.services import grading
+
     plan.create_plan(MONDAY + timedelta(days=10), 1, today=MONDAY)
-    it = _fill_test(1)[0]
-    _attempt(it["task_id"], it["kind"], status="failed")
-    assert plan.items(1)[0]["submitted"] is False
+    parts = _fill_test(1)
+    w1 = next(i for i in parts if i["kind"] == "w1")
+    s1 = next(i for i in parts if i["kind"] == "s1")
+    _attempt(w1["task_id"], "w1", status="failed")
+    _attempt(s1["task_id"], "s1", status="failed")
+    db.execute("UPDATE attempts SET error='No speech was detected in your recording.' WHERE task_id=?", (s1["task_id"],))
+    items = {i["kind"]: i for i in plan.items(1)}
+    assert items["w1"]["submitted"] and items["w1"]["grading_failed"] and not items["w1"]["retake"]
+    assert items["s1"]["retake"]  # nothing to grade: take it again
+    assert plan.detail(1, today=MONDAY)["failed"] == 2
+    restarted = []
+    monkeypatch.setattr(grading, "restart", lambda attempt_id: restarted.append(attempt_id) or "job")
+    assert plan.retry_grading(1) == ["job"] and restarted == [items["w1"]["attempt_id"]]
+
+
+def test_preparing_a_whole_test_writes_every_part_a_few_at_a_time(fresh_plan, monkeypatch):
+    import threading
+    import time as _time
+
+    running, peak, lock, r2_tries = [0], [0], threading.Lock(), []
+
+    def run_generation(job, kind, task_id):
+        with lock:
+            running[0] += 1
+            peak[0] = max(peak[0], running[0])
+        _time.sleep(0.05)
+        if kind == "r2" and not r2_tries:
+            r2_tries.append(1)
+            db.execute("UPDATE tasks SET status='failed', error='quality' WHERE id=?", (task_id,))
+            with lock:
+                running[0] -= 1
+            raise claude.LLMError("The generated set failed quality checks.")  # retried once
+        db.execute("UPDATE tasks SET status='ready', title=? WHERE id=?", (f"Fake {kind}", task_id))
+        with lock:
+            running[0] -= 1
+        return {"task_id": task_id}
+
+    monkeypatch.setattr(generation, "run_generation", run_generation)
+    plan.create_plan(MONDAY + timedelta(days=28), 3, today=MONDAY)
+    already = plan.items(1)[3]
+    db.execute("UPDATE plan_items SET task_id=? WHERE id=?", (_ready_task(already["kind"]), already["id"]))
+
+    class Job:
+        def __init__(self):
+            self.updates = []
+
+        def progress(self, fraction, message):
+            self.updates.append((fraction, message))
+
+    job = Job()
+    out = plan._prepare_test(job, 1)
+    assert out == {"ready": 20, "total": 20}
+    assert all(i["task_status"] == "ready" for i in plan.items(1))
+    assert 1 < peak[0] <= plan.PREPARE_WORKERS  # several at once, never more than the limit
+    assert job.updates[-1] == (1.0, "20 of 20 parts ready.")
+    assert all(i["task_id"] is None for i in plan.items(2))  # only the test being prepared
+
+
+def test_preparing_stops_at_a_usage_limit(fresh_plan, monkeypatch):
+    monkeypatch.setattr(generation, "run_generation", _fake_generate(
+        "Your Claude plan's usage limit has been reached (resets 3pm)."))
+    plan.create_plan(MONDAY + timedelta(days=28), 3, today=MONDAY)
+
+    class Job:
+        def progress(self, fraction, message):
+            pass
+
+    with pytest.raises(RuntimeError, match="usage limit"):
+        plan._prepare_test(Job(), 1)
+    assert db.query_one("SELECT MAX(failures) n FROM plan_items")["n"] == 0  # not the parts' fault
 
 
 def test_filler_prepares_only_the_next_two_tests(fresh_plan, monkeypatch):
