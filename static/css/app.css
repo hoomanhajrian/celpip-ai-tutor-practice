@@ -166,6 +166,9 @@ button.danger { color: var(--bad); }
 button.danger:hover { border-color: var(--bad); }
 button.ghost, .btn.ghost { background: transparent; border-color: transparent; color: var(--muted); box-shadow: none; }
 button.ghost:hover, .btn.ghost:hover { color: var(--ink); background: var(--sunken); }
+button.ghost.danger { color: var(--bad); }
+button.ghost.danger:hover { background: var(--bad-soft); }
+.plan-actions { gap: .4rem; align-items: center; border-top: 1px solid var(--line); padding-top: .6rem; }
 button:disabled { opacity: .5; cursor: not-allowed; transform: none; }
 button.small, .btn.small { padding: .3rem .65rem; font-size: .82rem; border-radius: 8px; }
 input, select, textarea {

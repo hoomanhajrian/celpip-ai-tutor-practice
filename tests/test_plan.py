@@ -12,11 +12,16 @@ from app.specs import section_of
 MONDAY = date(2027, 1, 4)
 
 
+def _clear():
+    plan.clear_plan()
+    db.set_setting(plan.SPARE_KEY, None)  # no parts kept over from another test
+
+
 @pytest.fixture
 def fresh_plan():
-    plan.clear_plan()
+    _clear()
     yield
-    plan.clear_plan()
+    _clear()
     config.update({"bank_autofill": False})
     plan._states.clear()
 
@@ -229,6 +234,31 @@ def test_filler_prepares_only_the_next_two_tests(fresh_plan, monkeypatch):
         _attempt(it["task_id"], it["kind"], status="pending")
     nxt = plan._next_item()  # test 1 taken, so test 3 is now among the next two
     assert nxt["day"] == 3 and nxt["kind"] == "l1"
+
+
+def test_cancelling_keeps_your_work_and_the_parts_for_the_next_plan(fresh_plan):
+    plan.create_plan(MONDAY + timedelta(days=28), 2, today=MONDAY)
+    first = _fill_test(1)
+    tried = first[0]
+    _attempt(tried["task_id"], tried["kind"], overall=None, correct=5, total=8)
+    untried = {i["kind"]: i["task_id"] for i in first[1:]}
+
+    plan.clear_plan()
+    ov = plan.overview(today=MONDAY)
+    assert ov["configured"] is False and ov["old_plan"] is False
+    assert db.query_one("SELECT COUNT(*) n FROM plan_tests")["n"] == 0
+    assert plan._next_item() is None  # background preparation has nothing to do
+    # Your answer and every prepared task are still there.
+    assert db.query_one("SELECT COUNT(*) n FROM attempts WHERE task_id=?", (tried["task_id"],))["n"] == 1
+    assert db.query_one("SELECT COUNT(*) n FROM tasks WHERE id IN (%s)" % ",".join("?" * len(untried)),
+                        list(untried.values()))["n"] == len(untried)
+
+    # A new plan picks the untried parts up again; the part you took isn't reused.
+    plan.create_plan(MONDAY + timedelta(days=21), 3, today=MONDAY)
+    again = plan.items(1)
+    assert again[0]["task_id"] != tried["task_id"]
+    assert {i["task_id"] for i in again[1:]} == set(untried.values())
+    assert db.get_setting(plan.SPARE_KEY) is None
 
 
 def test_no_preparation_without_a_plan(fresh_plan):

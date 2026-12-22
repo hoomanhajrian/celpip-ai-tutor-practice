@@ -1,7 +1,7 @@
 import { api } from '../api.js';
 import { bar, confirmDialog, h, levelClass, setChildren, toast } from '../dom.js';
 import { iconChip, pageHead } from '../icons.js';
-import { openPlanItem, SECTION_NAMES as SECTION, startTest } from '../testrun.js';
+import { openPlanItem, SECTION_NAMES as SECTION, startTest, testRun } from '../testrun.js';
 import { generateButton } from './section.js';
 
 const ORDER = ['listening', 'reading', 'writing', 'speaking'];
@@ -144,7 +144,7 @@ function setupCard(data, { onDone, onCancel }) {
     advice,
     preview,
     h('small', { class: 'muted' }, `Before a test starts, the app writes all 20 parts, so the test runs without waiting; it grades your Writing and Speaking in the background while you go on. With background preparation on, the app keeps the next ${data.bank.ahead} tests ready ahead of time.`),
-    h('div', { class: 'row' }, createBtn, onCancel ? h('button', { type: 'button', class: 'ghost', onclick: onCancel }, 'Cancel') : null));
+    h('div', { class: 'row' }, createBtn, onCancel ? h('button', { type: 'button', class: 'ghost', onclick: onCancel }, 'Back to my plan') : null));
 }
 
 // ---------------- the plan ----------------
@@ -157,7 +157,7 @@ function sectionProgress(t) {
   }));
 }
 
-function heroCard(data, ctx, setMode) {
+function heroCard(data, ctx, setMode, cancelPlan) {
   const next = data.tests.find((t) => t.n === data.next_test);
   const passed = data.days_left < 0;
   return h('div', { class: 'card hero stack' },
@@ -173,7 +173,11 @@ function heroCard(data, ctx, setMode) {
       h('div', { class: 'row' }, startButton(next, ctx), h('a', { class: 'btn', href: `#/plan/test/${next.n}` }, 'See its parts')),
       h('small', { class: 'muted' }, 'Each part opens as soon as you submit the one before, like the real test (about 3 hours). You can stop between parts and continue later.'),
     ] : null,
-    passed ? h('div', { class: 'row' }, h('button', { class: 'primary', onclick: () => setMode('setup') }, 'Plan for your next test')) : null);
+    passed ? h('div', { class: 'row' }, h('button', { class: 'primary', onclick: () => setMode('setup') }, 'Plan for your next test')) : null,
+    h('div', { class: 'row plan-actions' },
+      h('button', { class: 'ghost small', onclick: () => setMode('setup') }, 'Change plan'),
+      h('button', { class: 'ghost small danger', onclick: cancelPlan }, 'Cancel plan'),
+      h('small', { class: 'muted' }, 'Change your target, test date or tests a week, or stop following a plan.')));
 }
 
 function bankCard(data, refresh) {
@@ -246,7 +250,7 @@ export async function planView(root, ctx) {
     h('div', { class: 'row spread' }, h('h2', {}, 'Extra practice'),
       h('small', { class: 'muted' }, 'Outside the plan: your tests don\'t change')),
     h('div', { class: 'gen-grid' }, ORDER.map((s) => generateButton(s, ctx, { tile: true }))),
-    h('small', { class: 'muted' }, 'Each button has Claude write one new task in that section, of the type you\'ve practised least, then opens it. You\'ll also find it on that section\'s page.'));
+    h('small', { class: 'muted' }, 'Each button has Claude or Gemini write one new task in that section, of the type you\'ve practised least, then opens it. You\'ll also find it on that section\'s page.'));
 
   // Keeps the plan's progress current. It never redraws the set-up form: that would wipe the date,
   // target and tests a week being chosen.
@@ -258,6 +262,21 @@ export async function planView(root, ctx) {
     render();
   }
   const setMode = (m) => { mode = m; render(); window.scrollTo(0, 0); };
+
+  async function cancelPlan() {
+    const ok = await confirmDialog('Cancel your study plan?',
+      `Your schedule of ${data.total_tests} full practice test${data.total_tests === 1 ? '' : 's'} is removed, and background preparation stops. `
+      + 'Every answer you gave keeps its result in History, and parts already written are kept for your next plan.'
+      + (data.tests_done ? ' The score reports of the full tests you finished go away with the plan.' : ''),
+      [{ label: 'Keep my plan', value: false }, { label: 'Cancel my plan', value: true, class: 'danger' }]);
+    if (!ok) return;
+    try {
+      data = await api.post('/api/plan/reset');
+      testRun.clear(); // a test you were in the middle of ends with the plan
+      setMode('plan');
+      toast('Your study plan is cancelled. Set up a new one whenever you like.', 'ok');
+    } catch (e) { toast(e.message, 'error'); }
+  }
 
   function render() {
     formShown = !data.configured || mode === 'setup';
@@ -276,15 +295,14 @@ export async function planView(root, ctx) {
     const hidden = data.tests.length - shown.length;
     setChildren(box,
       pageHead('Study plan', `${data.total_tests} full practice test${data.total_tests === 1 ? '' : 's'} before your CELPIP test on ${fmtLongDay(data.test_date)}, ${data.per_week} a week.`, 'plan'),
-      heroCard(data, ctx, setMode),
+      heroCard(data, ctx, setMode, cancelPlan),
       extraCard,
       bankCard(data, refresh),
       h('div', { class: 'section-title' }, h('h2', {}, 'Your tests'),
         h('small', { class: 'muted' }, 'Each test: 6 Listening parts, 4 Reading parts, 2 Writing tasks and 8 Speaking tasks')),
       h('div', { class: 'grid two' }, shown.map((t) => testCard(t, data, ctx))),
-      h('div', { class: 'row' },
-        hidden ? h('button', { class: 'ghost small', onclick: () => { showAll = true; render(); } }, `Show all ${data.tests.length} tests`) : null,
-        h('button', { class: 'ghost small', onclick: () => setMode('setup') }, 'Change target, test date or tests a week')));
+      hidden ? h('div', { class: 'row' },
+        h('button', { class: 'ghost small', onclick: () => { showAll = true; render(); } }, `Show all ${data.tests.length} tests`)) : null);
   }
 
   await refresh();
