@@ -1,6 +1,6 @@
 import { api, pollJob, specs } from '../api.js';
 import { fmtDate, h, levelClass, overlay, toast } from '../dom.js';
-import { pageHead } from '../icons.js';
+import { icon, pageHead } from '../icons.js';
 
 const INTRO = {
   writing: 'Two tasks, 150–200 words each. Graded by Claude on Content/Coherence, Vocabulary, Readability and Task Fulfillment.',
@@ -13,7 +13,11 @@ const TITLES = { writing: 'Writing', speaking: 'Speaking', reading: 'Reading', l
 export async function healthWarnings(section) {
   const health = await api.get('/api/health');
   const out = [];
-  if (!health.claude_ready && health.claude_backend === 'claude_code') {
+  if (!health.claude_ready && health.claude_backend === 'antigravity') {
+    out.push(h('div', { class: 'card warn' },
+      h('strong', {}, 'Gemini (Antigravity) isn\'t ready. '), health.antigravity.problem, ' ',
+      'Generating and grading need it (or switch the backend in ', h('a', { href: '#/settings' }, 'Settings'), ').'));
+  } else if (!health.claude_ready && health.claude_backend === 'claude_code') {
     out.push(h('div', { class: 'card warn' },
       h('strong', {}, 'Claude Code isn\'t ready. '), health.claude_code.problem, ' ',
       'Generating and grading need it (or switch the backend in ', h('a', { href: '#/settings' }, 'Settings'), ').'));
@@ -38,24 +42,61 @@ export async function healthWarnings(section) {
   return out;
 }
 
-export async function startGeneration(kind, name, ctx) {
-  const { task_id: taskId, job_id: jobId } = await api.post('/api/tasks/generate', { kind });
-  const ov = overlay(`Creating ${name}`, 'Starting…');
-  let background = false;
-  const bgBtn = h('button', { class: 'ghost small', onclick: () => { background = true; ov.close(); } }, 'Continue in background');
-  document.querySelector('.overlay .card')?.append(bgBtn);
+// Ask Claude for a new task, show progress, then open it. `what` is { kind: 'r2' } for one task type, or
+// { section: 'reading' } to let the server pick the type you've practised least.
+export async function startGeneration(what, ctx) {
+  let out;
   try {
-    await pollJob(jobId, (j) => ov.update(j.message, j.progress), () => ctx.active && !background);
-    if (!background && ctx.active) {
-      ov.close();
-      location.hash = `#/task/${taskId}`;
-    } else {
-      toast(`${name} is ready.`, 'ok');
-    }
+    out = await api.post('/api/tasks/generate', what);
   } catch (e) {
-    ov.close();
     toast(e.message, 'error');
+    return;
   }
+  const section = TITLES[out.section];
+  const ov = overlay(`Creating a new ${section} task`, 'Starting…', out.name);
+  let background = false;
+  let closed;
+  const overlayClosed = new Promise((resolve) => { closed = resolve; });
+  const close = () => { ov.close(); closed(); };
+  const bgBtn = h('button', {
+    class: 'ghost small',
+    onclick: () => {
+      background = true;
+      close();
+      toast(`Creating ${out.name} in the background. You'll see a message when it's ready.`);
+    },
+  }, 'Continue in background');
+  document.querySelector('.overlay .card')?.append(bgBtn);
+  // Keep watching after "Continue in background" too, so the "ready" message is true when it appears.
+  (async () => {
+    try {
+      await pollJob(out.job_id, (j) => { if (!background) ov.update(j.message, j.progress); });
+      close();
+      if (!background && ctx.active) location.hash = `#/task/${out.task_id}`;
+      else toast(`New ${section} task ready: ${out.name}`, 'ok');
+    } catch (e) {
+      close();
+      toast(e.message, 'error');
+    }
+  })();
+  await overlayClosed; // resolves when the overlay goes away, so the caller can re-enable its button
+}
+
+// A button that generates a new task in `section` (the type you've practised least). Used on each section
+// page and on the plan page. `tile` gives the larger coloured tile used on the plan page.
+export function generateButton(section, ctx, { tile = false } = {}) {
+  const name = TITLES[section];
+  const btn = h('button', {
+    class: tile ? `gen-tile sec-${section}` : `gen-btn sec-${section}`,
+    title: `Claude writes a new ${name} task of the type you've practised least, then opens it.`,
+    onclick: async () => {
+      btn.disabled = true;
+      try { await startGeneration({ section }, ctx); } finally { btn.disabled = false; }
+    },
+  }, tile
+    ? [h('span', { class: 'icon-chip' }, icon(section)), h('span', { class: 'gen-tile-text' }, h('strong', {}, name), h('small', {}, 'Generate a new task')), icon('generate')]
+    : [icon('generate'), `Generate new ${name} task`]);
+  return btn;
 }
 
 export async function sectionView(root, ctx, section) {
@@ -68,16 +109,23 @@ export async function sectionView(root, ctx, section) {
       : section === 'speaking' ? `${k.choose ? `choose ${k.choose}s · ` : ''}prep ${k.prep}s · speak ${k.speak}s`
         : section === 'reading' ? `${k.questions} questions · ${k.minutes} min`
           : `${k.questions} questions`;
-    return h('button', { class: 'kind', onclick: () => startGeneration(k.code, k.name, ctx) },
-      h('strong', {}, k.name), h('small', { class: 'muted' }, timing), h('small', { class: 'muted' }, k.description || k.layout),
-      h('span', { class: 'badge brand', style: { justifySelf: 'start', marginTop: '.3rem' } }, '+ New task'));
+    const card = h('button', {
+      class: 'kind',
+      onclick: async () => {
+        card.disabled = true;
+        try { await startGeneration({ kind: k.code }, ctx); } finally { card.disabled = false; }
+      },
+    },
+    h('strong', {}, k.name), h('small', { class: 'muted' }, timing), h('small', { class: 'muted' }, k.description || k.layout),
+    h('span', { class: 'badge brand kind-go' }, icon('generate'), 'Generate this task'));
+    return card;
   });
 
   root.append(
     h('div', { class: `stack sec-${section}` },
-      pageHead(TITLES[section], INTRO[section], section),
+      pageHead(TITLES[section], INTRO[section], section, generateButton(section, ctx)),
       ...(await healthWarnings(section)),
-      h('div', { class: 'section-title' }, h('h2', {}, 'Start a new task'), h('small', { class: 'muted' }, 'Claude writes a fresh, exam-style task each time')),
+      h('div', { class: 'section-title' }, h('h2', {}, 'Or choose the task type'), h('small', { class: 'muted' }, 'Claude writes a fresh, exam-style task each time')),
       h('div', { class: 'kind-grid' }, kindCards),
       h('a', { href: `#/guide/${{ writing: 'w1', speaking: 's1' }[section] || section}` },
         section === 'writing' || section === 'speaking' ? 'See sample answers at levels 5–11 and templates for every task →' : 'See the score needed for each level, and strategies for every part →'),
@@ -87,7 +135,7 @@ export async function sectionView(root, ctx, section) {
   async function refresh() {
     const tasks = await api.get(`/api/tasks?section=${section}`);
     listBox.replaceChildren(...(tasks.length ? tasks.map((t) => taskRow(t, s[section][t.kind], refresh)) :
-      [h('div', { class: 'empty' }, 'No tasks yet. Pick a task type above to generate one.')]));
+      [h('div', { class: 'empty' }, `No tasks yet. Press “Generate new ${TITLES[section]} task” above, or pick a task type.`)]));
     return tasks.some((t) => t.status === 'generating');
   }
   let pending = await refresh();

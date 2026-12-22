@@ -1,19 +1,51 @@
-"""SQLite storage (stdlib only). One short-lived connection per operation; WAL mode for safe concurrent reads."""
+"""SQLite storage (stdlib only). One short-lived connection per operation; WAL mode for safe concurrent reads.
+
+Each profile keeps its own database, recordings and pictures in its own folder (see app/profiles.py).
+Code that runs for a profile (a request, a background job) works inside `using(folder)`; with no
+profile set, DATA_DIR itself is used (tests and scripts).
+"""
 
 import json
 import os
 import sqlite3
 import threading
 from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = Path(os.getenv("CELPIP_DATA_DIR") or BASE_DIR / "data").resolve()
-DB_PATH = DATA_DIR / "celpip.db"
-AUDIO_DIR = DATA_DIR / "audio"
-IMAGE_DIR = DATA_DIR / "images"
-MODEL_DIR = DATA_DIR / "models"
+MODEL_DIR = DATA_DIR / "models"  # speech models are shared by all profiles
+
+_folder: ContextVar[Path | None] = ContextVar("celpip_profile_folder", default=None)
+
+
+def home() -> Path:
+    """The current profile's folder."""
+    return _folder.get() or DATA_DIR
+
+
+def db_path() -> Path:
+    return home() / "celpip.db"
+
+
+def audio_dir() -> Path:
+    return home() / "audio"
+
+
+def image_dir() -> Path:
+    return home() / "images"
+
+
+@contextmanager
+def using(folder: Path):
+    """Run the block against the profile whose data is in `folder`."""
+    token = _folder.set(folder)
+    try:
+        yield
+    finally:
+        _folder.reset(token)
 
 _write_lock = threading.Lock()
 
@@ -109,7 +141,13 @@ CREATE TABLE IF NOT EXISTS plan_items (
     failures INTEGER NOT NULL DEFAULT 0,
     UNIQUE(day, slot)
 );
+-- One row per full practice test in the study plan; plan_items.day is the test number n.
+CREATE TABLE IF NOT EXISTS plan_tests (
+    n INTEGER PRIMARY KEY,
+    date TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_attempts_section ON attempts(section, created_at);
+CREATE INDEX IF NOT EXISTS idx_attempts_task ON attempts(task_id);
 CREATE INDEX IF NOT EXISTS idx_tasks_section ON tasks(section, created_at);
 CREATE INDEX IF NOT EXISTS idx_mistakes_cat ON mistakes(category, resolved);
 """
@@ -119,23 +157,30 @@ def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def init_db(path: Path | None = None) -> None:
-    global DB_PATH
-    if path is not None:
-        DB_PATH = path
-    for d in (DATA_DIR, AUDIO_DIR, IMAGE_DIR, MODEL_DIR):
-        d.mkdir(parents=True, exist_ok=True)
-    with connect() as c:
-        c.executescript(SCHEMA)
-        # Jobs that were running when the server stopped can never finish.
-        c.execute("UPDATE jobs SET status='failed', error='Server restarted' WHERE status IN ('queued','running')")
-        c.execute("UPDATE tasks SET status='failed', error='Server restarted' WHERE status='generating'")
-        c.execute("UPDATE attempts SET status='failed', error='Server restarted' WHERE status='pending'")
+def init_db(folder: Path | None = None) -> None:
+    """Create or update a profile's database, and fail work that a restart interrupted."""
+    with using(folder or home()):
+        for d in (home(), audio_dir(), image_dir(), MODEL_DIR):
+            d.mkdir(parents=True, exist_ok=True)
+        with connect(create=True) as c:
+            c.executescript(SCHEMA)
+            # Jobs that were running when the server stopped can never finish.
+            c.execute("UPDATE jobs SET status='failed', error='Server restarted' WHERE status IN ('queued','running')")
+            c.execute("UPDATE tasks SET status='failed', error='Server restarted' WHERE status='generating'")
+            c.execute("UPDATE attempts SET status='failed', error='Server restarted' WHERE status='pending'")
+
+
+class ProfileGone(sqlite3.OperationalError):
+    """The profile was deleted while something was still working for it."""
 
 
 @contextmanager
-def connect():
-    conn = sqlite3.connect(DB_PATH, timeout=30)
+def connect(create: bool = False):
+    path = db_path()
+    if not create and not path.exists():
+        # Never let late background work recreate a deleted profile's database.
+        raise ProfileGone("This profile no longer exists.")
+    conn = sqlite3.connect(path, timeout=30)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")

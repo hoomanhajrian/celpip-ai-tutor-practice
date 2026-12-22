@@ -3,12 +3,18 @@
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
-from .. import config, db
-from ..llm import auth, claude, claude_code
+from .. import config, db, profiles
+from ..llm import antigravity, auth, claude, claude_code
 from ..services import jobs, speech, tts
 from ..specs import SECTION_KINDS, public_specs, section_of
 
 router = APIRouter(prefix="/api")
+
+
+@router.get("/ping")
+def ping():
+    """Is the app running? Needs no profile: the desktop launcher calls it before anyone has chosen one."""
+    return {"app": "celpip-claude-tutor-practice", "ok": True}
 
 
 @router.get("/health")
@@ -16,13 +22,20 @@ def health():
     claude_auth = auth.resolve()
     backend = claude.backend()
     cc = claude_code.status() if backend == "claude_code" else None
+    ag = antigravity.status() if backend == "antigravity" else None
+    profile = profiles.current() or {}
     return {
+        "profile": {"name": profile.get("name"), "computer_login": bool(profile.get("computer_login"))},
         "claude_backend": backend,
         # Which API credential would be used. Never includes the key or token itself.
         "claude_auth": claude_auth,
+        "ant_login_command": auth.login_command(),
         # Claude Code CLI state (version, signed in, plan type). No email or token.
         "claude_code": cc,
-        "claude_ready": cc["ready"] if cc else claude_auth["method"] != "none",
+        # Antigravity CLI state (installed, signed in). No account details.
+        "antigravity": ag,
+        "antigravity_allowed": antigravity.allowed(),
+        "claude_ready": ag["ready"] if ag else cc["ready"] if cc else claude_auth["method"] != "none",
         "claude_model": config.get("claude_model"),
         "whisper_model": config.get("whisper_model"),
         "whisper_ready": speech.model_downloaded(),
@@ -48,7 +61,12 @@ def put_settings(values: dict):
 @router.get("/models")
 def models():
     try:
+        if claude.backend() == "antigravity":
+            found = antigravity.models()
+            return {"models": [m["id"] for m in found], "names": {m["id"]: m["name"] for m in found}, "backend": "antigravity"}
         return {"models": [m for m in claude.list_models() if m.startswith("claude")], "backend": claude.backend()}
+    except antigravity.AntigravityError as e:
+        raise HTTPException(502, str(e)) from e
     except claude.LLMError as e:
         raise HTTPException(502, str(e)) from e
 
@@ -59,7 +77,7 @@ def usage():
         row = db.query_one(
             "SELECT COUNT(*) calls, COALESCE(SUM(input_tokens),0) input_tokens, COALESCE(SUM(output_tokens),0) output_tokens, "
             "COALESCE(SUM(cache_read_tokens),0) cache_read_tokens, COALESCE(SUM(cost_usd),0) cost_usd, "
-            "COALESCE(SUM(provider='claude_code'),0) subscription_calls FROM usage " + where,
+            "COALESCE(SUM(provider IN ('claude_code', 'antigravity')),0) subscription_calls FROM usage " + where,
             params,
         )
         row["cost_usd"] = round(row["cost_usd"], 4)

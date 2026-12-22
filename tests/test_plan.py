@@ -1,54 +1,24 @@
-"""30-day plan layout, progress tracking and the background filler (Claude mocked)."""
+"""Study plan: the schedule up to the test date, full tests, scores, and the background filler (Claude mocked)."""
 
-from collections import Counter
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from app import config, db, prompts
+from app import config, db, profiles, prompts
 from app.llm import claude
 from app.services import generation, plan
+from app.specs import section_of
+
+MONDAY = date(2027, 1, 4)
 
 
 @pytest.fixture
 def fresh_plan():
-    db.execute("DELETE FROM plan_items")
-    db.set_setting("plan_started", None)
+    plan.clear_plan()
     yield
-    db.execute("DELETE FROM plan_items")
+    plan.clear_plan()
     config.update({"bank_autofill": False})
-    plan._filler.update(paused_until=None, pause_reason=None, last_error=None, item_id=None, current=None)
-
-
-def test_plan_covers_a_month_evenly():
-    kinds = Counter(k for d in range(1, plan.PLAN_DAYS + 1) for k in plan.day_kinds(d))
-    assert sum(kinds.values()) == 150
-    assert kinds["w1"] == kinds["w2"] == 15
-    assert all(kinds[f"l{i}"] == 5 for i in range(1, 7))
-    assert sorted(kinds[f"r{i}"] for i in range(1, 5)) == [7, 7, 8, 8]
-    assert sorted(kinds[f"s{i}"] for i in range(1, 9)) == [7, 7, 7, 7, 8, 8, 8, 8]
-    # Official test order inside each day: Listening, Reading, Writing, Speaking.
-    assert [k[0] for k in plan.day_kinds(1)] == ["l", "r", "w", "s", "s"]
-
-
-def test_overview_tracks_ready_and_done(fresh_plan):
-    ov = plan.overview()
-    assert len(ov["days"]) == 30 and ov["next_day"] == 1 and ov["bank"]["ready"] == 0
-    day1 = ov["days"][0]["items"]
-    # Make day 1 ready, and complete its writing task.
-    for it in day1:
-        tid = db.execute("INSERT INTO tasks(section, kind, title, payload, status, created_at) VALUES(?,?,?,?,?,?)",
-                         (it["section"], it["kind"], "t", "{}", "ready", db.now()))
-        db.execute("UPDATE plan_items SET task_id=? WHERE id=?", (tid, it["id"]))
-    w = next(it for it in day1 if it["section"] == "writing")
-    task_id = db.query_one("SELECT task_id FROM plan_items WHERE id=?", (w["id"],))["task_id"]
-    db.execute("INSERT INTO attempts(task_id, section, kind, response, overall, status, created_at) VALUES(?,?,?,?,?,?,?)",
-               (task_id, "writing", w["kind"], "x", 9, "graded", db.now()))
-    ov = plan.overview()
-    assert ov["bank"]["ready"] == 5 and ov["bank"]["days_ready_ahead"] == 1
-    item = next(it for it in ov["days"][0]["items"] if it["id"] == w["id"])
-    assert item["done"] and item["level"] == 9
-    assert ov["next_day"] == 1 and not ov["days"][0]["done"]
+    plan._states.clear()
 
 
 def _fake_generate(fail_with=None):
@@ -62,23 +32,129 @@ def _fake_generate(fail_with=None):
     return run_generation
 
 
-def test_filler_prepares_in_day_order(fresh_plan, monkeypatch):
+def _ready_task(kind):
+    return db.execute("INSERT INTO tasks(section, kind, title, payload, status, created_at) VALUES(?,?,?,?,?,?)",
+                      (section_of(kind), kind, f"Ready {kind}", "{}", "ready", db.now()))
+
+
+def _attempt(task_id, kind, status="graded", overall=None, correct=None, total=None):
+    result = db.dumps({"correct": correct, "total": total}) if total is not None else None
+    db.execute("INSERT INTO attempts(task_id, section, kind, response, result, overall, status, created_at) "
+               "VALUES(?,?,?,?,?,?,?,?)", (task_id, section_of(kind), kind, "x", result, overall, status, db.now()))
+
+
+def _fill_test(n):
+    """Give every part of test n a ready task; returns the plan items."""
+    for it in plan.items(n):
+        db.execute("UPDATE plan_items SET task_id=? WHERE id=?", (_ready_task(it["kind"]), it["id"]))
+    return plan.items(n)
+
+
+def test_a_full_test_has_every_scored_part_in_official_order():
+    assert len(plan.FULL_TEST) == 20
+    assert [section_of(k) for k in plan.FULL_TEST] == ["listening"] * 6 + ["reading"] * 4 + ["writing"] * 2 + ["speaking"] * 8
+    assert "s0" not in plan.FULL_TEST
+
+
+def test_schedule_spreads_tests_through_each_week():
+    dates = plan.schedule(MONDAY, MONDAY + timedelta(days=28), 3)
+    assert len(dates) == 12
+    assert dates[:3] == [MONDAY, MONDAY + timedelta(days=2), MONDAY + timedelta(days=5)]  # Mon, Wed, Sat
+    assert dates[-1] == MONDAY + timedelta(days=26)  # the day before the test is left free
+    assert plan.schedule(MONDAY, MONDAY + timedelta(days=14), 7) == [MONDAY + timedelta(days=i) for i in range(13)]
+    assert plan.schedule(MONDAY, MONDAY + timedelta(days=60), 1)[:2] == [MONDAY, MONDAY + timedelta(days=7)]
+    # Short notice: there is always at least one test, and only the test day itself is excluded.
+    assert plan.schedule(MONDAY, MONDAY + timedelta(days=1), 3) == [MONDAY]
+    assert plan.schedule(MONDAY, MONDAY + timedelta(days=2), 7) == [MONDAY, MONDAY + timedelta(days=1)]
+
+
+@pytest.mark.parametrize("days, per_week", [(0, 3), (-5, 3), (400, 3), (30, 0), (30, 8)])
+def test_schedule_rejects_bad_input(days, per_week):
+    with pytest.raises(ValueError):
+        plan.schedule(MONDAY, MONDAY + timedelta(days=days), per_week)
+
+
+def test_new_plan_reuses_parts_the_old_plan_prepared(fresh_plan):
+    # An old 30-day plan with two prepared parts: one tried already, one not.
+    tried, untried = _ready_task("w1"), _ready_task("w1")
+    _attempt(tried, "w1", overall=8)
+    db.execute("INSERT INTO plan_items(day, slot, kind, task_id) VALUES(1, 0, 'w1', ?), (1, 1, 'w1', ?)", (tried, untried))
+    assert plan.overview()["configured"] is False and plan.overview()["old_plan"] is True
+    plan.create_plan(MONDAY + timedelta(days=28), 2, today=MONDAY)
+    ov = plan.overview(today=MONDAY)
+    assert ov["configured"] and ov["total_tests"] == 8 and ov["next_test"] == 1 and ov["days_left"] == 28
+    first = plan.items(1)
+    assert len(first) == 20
+    w1 = next(i for i in first if i["kind"] == "w1")
+    assert w1["task_id"] == untried and w1["task_status"] == "ready"
+    assert all(i["task_id"] is None for i in plan.items(2))
+
+
+def test_test_status_and_section_scores(fresh_plan):
+    plan.create_plan(MONDAY + timedelta(days=28), 3, today=MONDAY)
+    parts = _fill_test(1)
+    t = plan.detail(1, today=MONDAY)
+    assert t["status"] == "not_started" and t["ready"] == 20 and t["overdue"] is False
+    assert plan.detail(1, today=MONDAY + timedelta(days=1))["overdue"] is True
+
+    for it in parts:
+        if it["section"] in ("listening", "reading"):
+            _attempt(it["task_id"], it["kind"], overall=9, correct=7, total=8)
+        elif it["section"] == "writing":
+            _attempt(it["task_id"], it["kind"], overall={"w1": 9, "w2": 10}[it["kind"]])
+        else:
+            _attempt(it["task_id"], it["kind"], status="pending")
+    t = plan.detail(1, today=MONDAY)
+    assert t["status"] == "grading" and t["submitted"] == 20 and t["graded"] == 12
+    s = t["sections"]
+    assert s["listening"]["correct"] == 42 and s["listening"]["total"] == 48 and s["listening"]["level"] is not None
+    assert s["writing"]["level"] == 10  # 9.5 rounds up
+    assert s["speaking"]["level"] is None and s["speaking"]["submitted"] == 8
+    ov = plan.overview(today=MONDAY)
+    assert ov["next_test"] == 2 and ov["tests_done"] == 1
+
+    # Grading finishes: the test is done and Speaking gets its level.
+    db.execute("UPDATE attempts SET status='graded', overall=8 WHERE status='pending'")
+    t = plan.detail(1, today=MONDAY)
+    assert t["status"] == "done" and t["sections"]["speaking"]["level"] == 8
+
+
+def test_failed_grading_does_not_count_as_taken(fresh_plan):
+    plan.create_plan(MONDAY + timedelta(days=10), 1, today=MONDAY)
+    it = _fill_test(1)[0]
+    _attempt(it["task_id"], it["kind"], status="failed")
+    assert plan.items(1)[0]["submitted"] is False
+
+
+def test_filler_prepares_only_the_next_two_tests(fresh_plan, monkeypatch):
     monkeypatch.setattr(generation, "run_generation", _fake_generate())
-    monkeypatch.setattr(plan, "_claude_ready", lambda: True)
-    plan.ensure_plan()
-    for _ in range(6):  # one filler step at a time
-        item = plan._next_item()
-        task_id = plan._assign_new_task(item["id"], item["kind"])
-        generation.run_generation(plan._Progress("x"), item["kind"], task_id)
-    ov = plan.overview()
-    assert ov["bank"]["ready"] == 6 and ov["bank"]["days_ready_ahead"] == 1
-    assert ov["days"][1]["items"][0]["task_status"] == "ready" and ov["days"][1]["items"][1]["task_status"] is None
+    plan.create_plan(MONDAY + timedelta(days=28), 3, today=MONDAY)
+    item = plan._next_item()
+    assert item["day"] == 1 and item["kind"] == "l1"
+    task_id = plan._assign_new_task(item["id"], item["kind"])
+    generation.run_generation(plan._Progress("x"), item["kind"], task_id)
+    assert plan._next_item()["kind"] == "l2"
+
+    _fill_test(1)
+    _fill_test(2)
+    assert plan._next_item() is None  # tests 1 and 2 are ready; test 3 waits
+    assert plan.overview(today=MONDAY)["bank"]["ready"] == 40
+    for it in plan.items(1):
+        _attempt(it["task_id"], it["kind"], status="pending")
+    nxt = plan._next_item()  # test 1 taken, so test 3 is now among the next two
+    assert nxt["day"] == 3 and nxt["kind"] == "l1"
+
+
+def test_no_preparation_without_a_plan(fresh_plan):
+    db.execute("INSERT INTO plan_items(day, slot, kind) VALUES(1, 0, 'w1')")  # an old 30-day plan
+    assert plan._next_item() is None
 
 
 def test_usage_limit_pauses_instead_of_failing(fresh_plan, monkeypatch):
     monkeypatch.setattr(plan, "_claude_ready", lambda: True)
     monkeypatch.setattr(generation, "run_generation", _fake_generate(
         "Your Claude plan's usage limit has been reached (resets 3pm)."))
+    plan.create_plan(date.today() + timedelta(days=20), 2)
     config.update({"bank_autofill": True})
     failed_before = db.query_one("SELECT COUNT(*) n FROM tasks WHERE status='failed'")["n"]
     sleeps = []
@@ -89,9 +165,11 @@ def test_usage_limit_pauses_instead_of_failing(fresh_plan, monkeypatch):
             raise SystemExit  # stop the loop after one round
 
     monkeypatch.setattr(plan, "_sleep", fake_sleep)
+    profiles.mark_active("00000001")  # the filler works for the profile that used the app last
     with pytest.raises(SystemExit):
         plan._loop()
-    st = plan.filler_state()
+    with profiles.use(profiles.get("00000001")):
+        st = plan.filler_state()
     assert "usage limit" in st["pause_reason"]
     assert datetime.fromisoformat(st["paused_until"]) > datetime.now(timezone.utc)
     first = db.query_one("SELECT * FROM plan_items ORDER BY day, slot LIMIT 1")
@@ -101,13 +179,14 @@ def test_usage_limit_pauses_instead_of_failing(fresh_plan, monkeypatch):
 
 
 def test_prepare_item_returns_ready_task_or_starts_job(fresh_plan, monkeypatch):
-    plan.ensure_plan()
+    plan.create_plan(date.today() + timedelta(days=20), 2)
     item = db.query_one("SELECT * FROM plan_items ORDER BY day, slot LIMIT 1")
     started = []
     from app.services import jobs
     monkeypatch.setattr(jobs, "start", lambda kind, fn, *args: started.append((kind, args)) or "job1")
     out = plan.prepare_item(item["id"])
     assert out["job_id"] == "job1" and started[0][1] == (item["kind"], out["task_id"])
+    assert plan.prepare_item(item["id"]) == {"task_id": out["task_id"], "busy": True}
     db.execute("UPDATE tasks SET status='ready' WHERE id=?", (out["task_id"],))
     assert plan.prepare_item(item["id"]) == {"task_id": out["task_id"]}
 
@@ -125,8 +204,21 @@ def test_plan_api(fresh_plan):
     from app.main import app
 
     c = local_client(app)
-    body = c.get("/api/plan").json()
-    assert body["next_day"] == 1 and len(body["days"][0]["items"]) == 5
+    assert c.get("/api/plan").json()["configured"] is False
+    soon = (date.today() + timedelta(days=15)).isoformat()
+    prev = c.post("/api/plan/preview", json={"test_date": soon, "per_week": 2}).json()
+    assert prev["count"] >= 4 and prev["rest_day"] is True and prev["parts_per_test"] == 20
+    assert c.get("/api/plan").json()["configured"] is False  # a preview saves nothing
+    for bad in ({"test_date": date.today().isoformat(), "per_week": 2}, {"test_date": soon, "per_week": 9},
+                {"test_date": "someday", "per_week": 2}):
+        r = c.post("/api/plan/setup", json=bad)
+        assert r.status_code == 400 and r.json()["detail"]
+    body = c.post("/api/plan/setup", json={"test_date": soon, "per_week": 2}).json()
+    assert body["configured"] and body["total_tests"] == prev["count"] and body["test_date"] == soon
+    t = c.get("/api/plan/tests/1").json()
+    assert len(t["items"]) == 20 and t["items"][0]["name"].startswith("Part 1")
+    assert c.get("/api/plan/tests/999").status_code == 404
     bank = c.post("/api/plan/autofill", json={"on": False}).json()
     assert bank["autofill"] is False
     assert c.post("/api/plan/items/999999/prepare").status_code == 404
+    assert c.post("/api/plan/reset").json()["configured"] is False

@@ -8,9 +8,12 @@ A local practice app for all four sections of CELPIP-General, powered by Claude 
 - **Speaking**: all 8 tasks plus the practice task, with the official preparation and speaking times. Recording starts automatically after the beep and stops when time runs out. Task 5 includes the choose-then-persuade steps. Tasks 3, 4 and 8 come with a picture that Claude draws.
 - **Reading**: Parts 1–4 with the official question counts and timers, inline drop-down blanks, and the Part 2 diagram drawn as a table.
 - **Listening**: Parts 1–6. The audio is spoken by local Kokoro voices (a different voice for each speaker) and plays once only. Questions are timed.
+- **New tasks on demand**: each section page has a **Generate new … task** button, and the Plan page has one for each of the four sections. Claude writes a new task of the type you've practised least, then opens it. To pick the task type yourself, use the cards on the section page.
 - **Timers**: every timed page has **Start**, **Pause** and **Reset**. While a timer is paused, the task is hidden, so pausing can't buy extra time. In Speaking, Pause also pauses the recording, and Reset deletes it and starts over.
-- **30-day plan**: five items a day (one Listening part, one Reading part, one Writing task, two Speaking tasks) in official test order, about 75 minutes. Over the month you practise every part and task type several times (150 items). See [The 30-day plan](#the-30-day-plan).
+- **Study plan**: give your test date and how many full practice tests you want a week, and the app schedules full tests until then. Each test has all 20 scored parts in official order (about 3 hours), runs part after part like the real test, and gives you a level for each section at the end. See [The study plan](#the-study-plan).
 - **Guide**: sample answers at levels 5, 7, 9 and 11 for every Writing and Speaking task, with dimension scores, why each sample earns its level and how to reach the next one. Each task also has a template: the structure, a fill-in skeleton and a table showing the same sentence at levels 7, 9 and 11. Reading and Listening get score tables and strategies.
+- **Profiles**: several people can practise on one computer. The first page asks who's practising, and each profile has its own progress, study plan, settings and Claude account. Add, edit or delete profiles at any time from the profile menu at the top right. See [Profiles](#profiles-more-than-one-person-on-one-computer).
+- **Claude or Gemini**: grading and task generation run on Claude (Claude Code on your subscription, or the Claude API) or on Gemini through Google's Antigravity CLI with your Google account. Pick the backend and model in Settings. See [Connect Claude](#connect-claude).
 - **Progress**: a dashboard of your level against the target, with trend charts and your weakest dimensions. A **Mistake bank** with rewrite drills and a **History** of every attempt.
 
 **This is a community project, and contributions are welcome**, whether or not you code. See [Contributing](#contributing).
@@ -22,9 +25,9 @@ A local practice app for all four sections of CELPIP-General, powered by Claude 
 | Web app, database (SQLite), timers, recording | Your computer |
 | Speech-to-text for Speaking (faster-whisper `small.en`) | Your computer (CPU) |
 | Listening voices (Kokoro) | Your computer (CPU) |
-| Task generation and grading | Claude (`claude-opus-5-5` by default), through Claude Code on your subscription or the Claude API |
+| Task generation and grading | Claude (`claude-opus-5-5` by default), through Claude Code on your subscription or the Claude API; or Gemini, through the Antigravity CLI on your Google account |
 
-Your recordings and answers stay in `data/`. Only text (task prompts, your written answers, your speech **transcripts**) is sent to Claude. Audio never leaves your machine.
+Your recordings and answers stay in `data/`. Only text (task prompts, your written answers, your speech **transcripts**) is sent to Claude, or to Google if you choose Gemini. Audio never leaves your machine.
 
 ## Privacy and your Claude account
 
@@ -33,9 +36,9 @@ Your recordings and answers stay in `data/`. Only text (task prompts, your writt
 - requests from other websites open in your browser, so a web page can't read your answers or start grading on your Claude account;
 - other web addresses that point at your computer (a trick called DNS rebinding).
 
-The app has no login because nobody else can reach it. Don't expose it through a proxy or tunnel. The rules are in `app/security.py` and tested in `tests/test_privacy.py`.
+The app has no passwords because nobody else can reach it. [Profiles](#profiles-more-than-one-person-on-one-computer) keep people's practice apart on a shared computer, but they aren't locked. Don't expose it through a proxy or tunnel. The rules are in `app/security.py` and tested in `tests/test_privacy.py`.
 
-**It uses your own Claude account.** Each copy of the app uses the Claude account signed in on the computer it runs on: your Claude Code login (Option A below) or your `ant auth login` sign-in or API key (Option B). This repository contains no account, key or token, so downloading it never gives anyone access to someone else's account. **Settings → Status** shows how the app is connected to Claude.
+**It uses your own Claude account.** Each copy of the app uses the Claude account signed in on the computer it runs on: your Claude Code login (Option A below) or your `ant auth login` sign-in or API key (Option B). When several people share the app, each profile signs in with its own account (see [Profiles](#profiles-more-than-one-person-on-one-computer)). This repository contains no account, key or token, so downloading it never gives anyone access to someone else's account. **Settings → Status** shows how the app is connected to Claude.
 
 **Your data stays on your computer.** Settings, answers, recordings and usage logs are in `data/`, and any API key is in `.env`. Git ignores both. A new install starts with background preparation off, so the app only uses your Claude account when you start something.
 
@@ -119,14 +122,14 @@ Then start the app as usual. `run.sh` and `run.bat` install any new dependencies
 This app is designed to run **on each learner's own computer**. To deploy it, install it on the computer of the person who will practise, following the steps above, and have them connect **their own** Claude account.
 
 Don't host it on a server for other people:
-- **It has no logins or user accounts.** It accepts connections only from the computer it runs on (see [Privacy](#privacy-and-your-claude-account)).
+- **It has no logins.** Profiles are for people who share one computer, not user accounts. The app accepts connections only from the computer it runs on (see [Privacy](#privacy-and-your-claude-account)).
 - **Every request would use your Claude account.** With the Claude Code option that isn't allowed. With the API, you would pay for everyone's usage.
 
-**Moving to another computer or backing up:** stop the app, then copy the `data/` folder. It holds your progress (`celpip.db`), recordings and generated tasks. You can leave out `data/models/` and download it again on the new computer.
+**Moving to another computer or backing up:** stop the app, then copy the `data/` folder. It holds every profile's progress, recordings and generated tasks. You can leave out `data/models/` and download it again on the new computer.
 
 ## Connect Claude
 
-There are two backends, chosen in **Settings → Backend**.
+There are three backends, chosen in **Settings → Backend**: two for Claude and one for Gemini.
 
 ### Option A: Claude Code on your Claude subscription (personal use only)
 
@@ -138,7 +141,7 @@ Requirements and limits:
 - **Setup:** Claude Code 2.1.280 or newer (`claude update`), signed in with your Claude account (run `claude`, then `/login`).
 - **Usage limits:** calls count against your plan's usage limits; there is no per-call charge. A Writing grade on Opus 5.5 takes about 40 seconds. If you hit the limit, wait for it to reset or pick Sonnet in Settings.
 - **The app stays out of your login:** it never reads or stores your Claude Code login. It removes any `ANTHROPIC_*` key from the call's environment, so a call can't bill an API account by mistake.
-- **For you only:** Anthropic allows you to run the unmodified Claude Code program with your own subscription. It does not allow passing other people's requests through it, so don't share or host the app in this mode.
+- **For you only:** Anthropic allows you to run the unmodified Claude Code program with your own subscription. It does not allow passing other people's requests through it, so don't host the app in this mode. If others practise on your computer, each one gets a profile signed in to their own Claude account (see [Profiles](#profiles-more-than-one-person-on-one-computer)).
 - **CLI path:** if `claude` isn't on your PATH, set `CELPIP_CLAUDE_CLI=/path/to/claude` in `.env`.
 
 ### Option B: Claude API (pay-as-you-go credits)
@@ -162,16 +165,65 @@ The sign-in lasts a few weeks. When it ends, the app tells you to run `ant auth 
 
 With a sign-in active, an `ANTHROPIC_API_KEY` exported in your shell can't override it: the app passes the sign-in profile to the SDK explicitly.
 
-## The 30-day plan
+### Option C: Gemini through Google Antigravity (your Google account)
 
-The **Plan** page lists 30 days of practice. A practice item is generated by Claude the first time it is needed, which takes 10 seconds to 2 minutes, so there are two ways to get them ready:
+The app can also use Gemini through Google's official Antigravity CLI (`agy`), signed in with your Google account (Free, Google AI Plus, Pro or Ultra). No Google API key and no billing account. Like Claude Code, it runs the unmodified CLI in headless mode (`agy -p`) and never touches its sign-in.
 
-- **Prepare now** on any item generates just that one.
-- **Prepare the whole month in the background** fills the practice bank while the app is open: one item at a time, in day order, with a short pause between items. Topics rotate through 60 everyday themes so tasks don't repeat. Click the button again to pause.
+1. Install the CLI (the Antigravity desktop app doesn't include it): `curl -fsSL https://antigravity.google/cli/install.sh | bash`. It installs to `~/.local/bin/agy`, adds that folder to your PATH, and updates itself in the background.
+2. Run `agy login` in your own terminal and sign in with your Google account (skip this if you already signed in to the Antigravity desktop app: they share the sign-in). `agy login --status` checks it.
+3. In **Settings → Backend**, choose *Gemini through Google Antigravity*, save, then press **Test connection**. **Gemini model** lists the models your plan includes (from `agy models`); free accounts get fewer of them.
 
-With the Claude Code backend, background preparation uses your Claude plan's allowance (the same allowance as your Claude chats). When the plan's usage limit is reached, it pauses and tries again later on its own. If you need your allowance for other work, pause it on the Plan page.
+Before you choose it:
+- **Google may use what you send.** Under Google's [Antigravity terms](https://antigravity.google/terms/), Google uses prompts and answers (your essays and speech transcripts) to improve its products and models, and people at Google may review them, unless you turn that off with the Enable Telemetry setting in Antigravity.
+- **For you only.** Google's terms allow running the CLI in headless mode from another program, but not sharing one person's plan between several people. `agy` keeps one Google sign-in per computer account, so only the profile that uses this computer's own sign-ins can choose Gemini; other profiles use Claude with their own account.
+- **Locked down.** Every call denies all of the CLI's tools (shell commands, file reads and writes, web, MCP), runs from an empty folder (`~/.cache/celpip-claude-tutor-practice/antigravity`) and drops `GEMINI_API_KEY` and Google Cloud settings from its environment, so it always runs on your Google plan. Afterwards the app deletes the call's conversation from `agy`'s local history (`agy conversations clean`), so your essays don't pile up there.
+- **Usage limits:** calls count against your plan's Antigravity quota, which refreshes weekly (free) or every few hours (Pro and Ultra). When it runs out, the app says so; background preparation waits and tries again later.
+- **CLI path:** if `agy` isn't on your PATH or in `~/.local/bin`, set `CELPIP_AGY_CLI=/path/to/agy` in `.env`.
 
-**Start a new 30-day plan** (bottom of the Plan page) clears the plan's progress. Your attempts and scores stay in History.
+## Profiles: more than one person on one computer
+
+The first page asks **Who's practising?** Pick your profile, or add one. Each profile has its own answers, scores, recordings, study plan, Mistake bank and settings.
+
+- **Switch:** click your name at the top right and pick another profile from the menu.
+- **Add, edit or delete:** the same menu has **Add a profile** and **Manage profiles**. On **Manage profiles** you can change a profile's name and colour, move this computer's Claude sign-in to it, or delete it. Deleting a profile deletes its practice for good. **Settings** also links there.
+- **Upgrading:** an install from before profiles becomes one profile, "My profile", with all its practice. You can rename it.
+
+**Each person uses their own Claude account.** Claude Code on a subscription is for its owner only, and on the API, whoever owns the account pays. So:
+
+- **One profile can use the Claude sign-in already set up on the computer**, usually the person who installed the app. Tick that box when you create it; "My profile" from an upgrade has it already. To give it to another profile (for example, the one with your own name), use **Edit** on **Manage profiles**. The same profile is the only one that can use Gemini (Option C).
+- **Every other profile connects its own account.** **Settings → Status** shows the command for that profile:
+  - Claude Code: `CLAUDE_CONFIG_DIR="…/data/profiles/<id>/claude-code" claude`, then type `/login` and sign in with your own Claude account. This login is kept in the profile's folder, apart from the computer's own Claude Code login. On Windows the command starts with `$env:CLAUDE_CONFIG_DIR=…`, so run it in a new PowerShell window.
+  - Claude API: `ant --profile celpip-<id> auth login`. It's a named sign-in kept by `ant`, apart from the computer's own.
+- **New profiles start on Sign-in only**, so they never use an API key from `.env`, which belongs to whoever put it there. If the key is yours, choose it in **Settings → API sign-in**.
+- **One account, one profile.** If a profile's Claude Code is signed in to the same Claude account as another profile, the app refuses to use it and says so. The account is compared while checking and never stored or shown.
+
+Good to know:
+
+- **Profiles aren't locked.** Anyone who uses the computer can open any profile. For private data, each person needs their own account on the computer.
+- **One profile per browser at a time.** If you switch profiles in one tab, other open tabs ask you to reload, so nothing is saved to the wrong profile.
+- **Background preparation** (Plan page) works for the profile that used the app most recently.
+- **Where the data is:** `data/profiles.json` lists the profiles, and each one's data is in `data/profiles/<id>/`. An upgraded "My profile" keeps its data where it was (`data/celpip.db`, `data/audio/`, …). The speech models in `data/models/` are shared.
+
+## The study plan
+
+The first time you open the **Plan** page, it asks two things:
+
+- **When is your CELPIP test?**
+- **How many full practice tests a week?** (1 to 7)
+
+It then schedules full practice tests from today until your test, spread evenly through each week. A preview shows the dates before you confirm. When there's room, the day before your test is left free.
+
+Each full test is the real test's 20 scored parts in official order: Listening Parts 1–6, Reading Parts 1–4, Writing Tasks 1–2 and Speaking Tasks 1–8. It takes about 3 hours.
+
+- **Start Test N** takes the test like the real one. Each part opens as soon as you submit the one before, and a strip at the top shows where you are. Writing and Speaking are graded in the background while you go on. Scores wait until the end: each section gets a level on the test's page (Listening and Reading from your total correct answers, Writing and Speaking from the average of their tasks). You can stop between parts and continue later, or choose **Leave test mode** to see one part's results straight away.
+- **Change test date or tests a week** (bottom of the Plan page) makes a new schedule. Parts you've taken stay in History. Parts already prepared but not taken are reused.
+
+Claude writes each part the first time it's needed, which takes 10 seconds to 2 minutes. There are two ways to get parts ready:
+
+- **Prepare now** on any part writes just that one.
+- **Keep the next 2 tests ready** prepares parts in the background while the app is open: one at a time, in test order, with a short pause between them. Topics rotate through 60 everyday themes so tasks don't repeat. Click the button again to pause.
+
+With the Claude Code backend, background preparation uses your Claude plan's allowance (the same allowance as your Claude chats). Each full test needs about 20 generations plus 10 gradings. When the plan's usage limit is reached, preparation pauses and tries again later on its own. If you need your allowance for other work, pause it on the Plan page.
 
 The Guide's samples were written for this app to show what separates each level. They are not official CELPIP samples. Learn the shape of the templates, not the exact words: graders notice memorized phrases that don't fit the task.
 
@@ -204,18 +256,20 @@ Settings shows your actual token usage and estimated spend. You can switch to a 
 ## Project layout
 
 ```
-app/main.py               FastAPI app (binds 127.0.0.1)
+app/main.py               FastAPI app (binds 127.0.0.1); picks the profile for each request
+app/profiles.py           profiles: one data folder and one Claude sign-in per person
 app/security.py           keeps the app private: this computer only, no other websites
 app/specs.py              official structure, timings and limits
 app/rubrics/              rating guides used by the grader
 app/llm/claude.py         Claude calls: structured output, caching, refusal fallback, cost log
 app/llm/auth.py           picks the API credential: `ant auth login` sign-in or API key
 app/llm/claude_code.py    Claude Code backend: headless `claude -p` on your own subscription
+app/llm/antigravity.py    Gemini backend: headless `agy -p` (Google Antigravity CLI) on your own Google account
 app/services/grading.py   grading pipeline (facts → passes → median → caps → overall level)
 app/services/generation.py task and test generation + answer-key checks
 app/services/speech.py    local Whisper transcription + fluency metrics
 app/services/tts.py       local Kokoro voices for Listening
-app/services/plan.py      30-day plan + background practice-bank filler
+app/services/plan.py      study plan (full tests to your test date) + background practice-bank filler
 app/content/              Guide: level samples and templates
 static/                   front end (plain JS modules, no build step, no CDN)
 scripts/                  download_models.py, calibrate.py, install_launcher.sh (Linux desktop icon)

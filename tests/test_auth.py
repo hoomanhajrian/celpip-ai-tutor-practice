@@ -12,8 +12,7 @@ def env(monkeypatch, tmp_path):
     for var in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("ANTHROPIC_CONFIG_DIR", str(tmp_path))
-    monkeypatch.setattr(claude, "_client", None)
-    monkeypatch.setattr(claude, "_client_id", None)
+    monkeypatch.setattr(claude, "_clients", {})
     config.update({"claude_auth": "auto"})
     made = []
 
@@ -157,8 +156,7 @@ def test_real_sdk_sends_signin_token_not_env_key(monkeypatch, tmp_path):
             monkeypatch.delenv(var, raising=False)
         monkeypatch.setenv("ANTHROPIC_CONFIG_DIR", str(tmp_path))
         monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-stray-key")
-        monkeypatch.setattr(claude, "_client", None)
-        monkeypatch.setattr(claude, "_client_id", None)
+        monkeypatch.setattr(claude, "_clients", {})
         config.update({"claude_auth": "auto"})
 
         assert claude.list_models() == ["claude-opus-5-5"]
@@ -166,8 +164,7 @@ def test_real_sdk_sends_signin_token_not_env_key(monkeypatch, tmp_path):
         assert seen["x-api-key"] is None
     finally:
         server.shutdown()
-        monkeypatch.setattr(claude, "_client", None)
-        monkeypatch.setattr(claude, "_client_id", None)
+        monkeypatch.setattr(claude, "_clients", {})
 
 
 def test_low_credit_balance_is_explained(env):

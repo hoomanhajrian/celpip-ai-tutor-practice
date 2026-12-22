@@ -6,6 +6,10 @@ and `ant auth logout` revokes it. Fallback: an ANTHROPIC_API_KEY in .env.
 
 This module only checks whether the sign-in profile's *config* file exists. It never opens the
 credentials file: the Anthropic SDK reads that itself when it sends a request.
+
+App profiles: the profile that uses this computer's sign-in uses `ant`'s active profile as usual.
+Every other app profile has its own `ant` profile, "celpip-<id>", signed in with
+`ant --profile celpip-<id> auth login`.
 """
 
 import os
@@ -13,7 +17,7 @@ import re
 import sys
 from pathlib import Path
 
-from .. import config
+from .. import config, profiles
 
 # Setting "claude_auth":
 #   auto    - use the sign-in if there is one, otherwise the API key in .env (default)
@@ -36,7 +40,11 @@ def config_dir() -> Path:
 
 
 def active_profile() -> str | None:
-    """ANTHROPIC_PROFILE, else the CLI's active_config pointer, else "default". None if the name is unsafe."""
+    """The app profile's own `ant` profile; else ANTHROPIC_PROFILE, else the CLI's active_config pointer,
+    else "default". None if the name is unsafe."""
+    own = profiles.ant_profile()
+    if own:
+        return own
     name = os.environ.get("ANTHROPIC_PROFILE", "").strip()
     if not name:
         try:
@@ -89,12 +97,17 @@ def resolve() -> dict:
     }
 
 
+def login_command() -> str:
+    own = profiles.ant_profile()
+    return f"ant --profile {own} auth login" if own else "ant auth login"
+
+
 def missing_message(info: dict) -> str:
     if info["mode"] == "api_key":
         return ("No ANTHROPIC_API_KEY found. Add it to the .env file and restart the app, "
-                "or switch Settings → Claude sign-in to use `ant auth login` instead.")
+                f"or switch Settings → Claude sign-in to use `{login_command()}` instead.")
     if info["mode"] == "signin":
-        return ("Not signed in to Claude. In a terminal, run `ant auth login`, approve in the browser, "
+        return (f"Not signed in to Claude. In a terminal, run `{login_command()}`, approve in the browser, "
                 "then try again (no restart needed).")
-    return ("Claude isn't connected. In a terminal, run `ant auth login` and approve in the browser "
+    return (f"Claude isn't connected. In a terminal, run `{login_command()}` and approve in the browser "
             "(recommended, no restart needed), or add ANTHROPIC_API_KEY to the .env file and restart the app.")

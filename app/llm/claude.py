@@ -1,6 +1,10 @@
-"""Claude provider: structured outputs, prompt caching, effort control, refusal fallback, usage logging."""
+"""The model provider: Claude (API or Claude Code) or Gemini through Google Antigravity.
+
+Structured outputs, prompt caching, effort control, refusal fallback and usage logging. Every caller
+goes through generate() / generate_text(), whichever backend Settings picks."""
 
 import os
+import re
 import threading
 from types import SimpleNamespace
 from typing import TypeVar
@@ -10,7 +14,7 @@ from anthropic.lib._parse._transform import to_json_output_format  # the schema 
 from pydantic import BaseModel, ValidationError
 
 from .. import config, db
-from . import auth, claude_code
+from . import antigravity, auth, claude_code
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -37,8 +41,7 @@ def _is_missing_credentials(e: Exception) -> bool:
     return isinstance(e, TypeError) and "authentication" in str(e).lower()
 
 
-_client: anthropic.Anthropic | None = None
-_client_id: tuple | None = None
+_clients: dict[tuple, anthropic.Anthropic] = {}  # one per credential (profiles can have different ones)
 _client_method = "none"
 _client_lock = threading.Lock()
 
@@ -46,7 +49,7 @@ _client_lock = threading.Lock()
 def client() -> anthropic.Anthropic:
     """A client for the credential auth.resolve() picks. Re-checked on every call, so running
     `ant auth login` / `ant auth logout` or changing the setting takes effect without a restart."""
-    global _client, _client_id, _client_method
+    global _client_method
     info = auth.resolve()
     method = info["method"]
     if method == "none":
@@ -65,22 +68,21 @@ def client() -> anthropic.Anthropic:
         ident = ("auth_token", token)
         make = lambda: anthropic.Anthropic(auth_token=token, max_retries=3)  # noqa: E731
     with _client_lock:
-        if _client is None or ident != _client_id:
+        if ident not in _clients:
             try:
-                _client = make()
+                _clients[ident] = make()
             except anthropic.AnthropicError as e:
                 raise _credentials_error(e, method) from e
             except Exception as e:  # noqa: BLE001 - SDK raises if no credentials at all
                 raise LLMError(auth.missing_message(info)) from e
-            _client_id = ident
-            _client_method = method
-        return _client
+        _client_method = method
+        return _clients[ident]
 
 
 def _credentials_error(e: Exception, method: str) -> LLMError:
     if method == "signin":
         return LLMError(
-            "Your Claude sign-in has expired or can't be used. In a terminal, run `ant auth login` again, "
+            f"Your Claude sign-in has expired or can't be used. In a terminal, run `{auth.login_command()}` again, "
             f"then retry (no restart needed). Details: {e}"
         )
     return LLMError(f"Claude credentials problem: {e}")
@@ -109,7 +111,7 @@ def _record_usage(model: str, purpose: str, usage, provider: str = "claude") -> 
         "output_tokens": usage.output_tokens,
         "cache_read_tokens": getattr(usage, "cache_read_input_tokens", 0) or 0,
         "cache_write_tokens": getattr(usage, "cache_creation_input_tokens", 0) or 0,
-        # Claude Code calls run on the subscription: no per-call charge, so no cost is recorded.
+        # Claude Code and Antigravity calls run on a subscription: no per-call charge, so no cost is recorded.
         "cost_usd": cost_usd(model, usage) if provider == "claude" else None,
     }
     db.execute(
@@ -123,8 +125,39 @@ def _record_usage(model: str, purpose: str, usage, provider: str = "claude") -> 
 
 # ---------------- Claude Code backend (the user's own claude.ai subscription) ----------------
 
+BACKENDS = ("api", "claude_code", "antigravity")
+
+
 def backend() -> str:
-    return "claude_code" if config.get("claude_backend") == "claude_code" else "api"
+    chosen = config.get("claude_backend")
+    return chosen if chosen in BACKENDS else "api"
+
+
+def provider_name() -> str:
+    """For messages shown while a task is generated or graded."""
+    return "Gemini" if backend() == "antigravity" else "Claude"
+
+
+def _via_antigravity(system: str, user: str, *, purpose: str, json_schema: dict | None) -> tuple[dict, dict]:
+    model = config.get("agy_model") or None
+    try:
+        data = antigravity.run(system, user, model=model, json_schema=json_schema)
+    except antigravity.AntigravityError as e:
+        raise LLMError(str(e)) from e
+    u = data.get("usage") or {}
+    usage = SimpleNamespace(
+        input_tokens=u.get("input_tokens", 0) or 0,
+        output_tokens=(u.get("output_tokens", 0) or 0) + (u.get("thinking_tokens", 0) or 0),
+        cache_read_input_tokens=u.get("cache_read_tokens", 0) or 0,
+        cache_creation_input_tokens=0,
+    )
+    return data, _record_usage(model or "antigravity (account default)", purpose, usage, provider="antigravity")
+
+
+def _json_text(text: str) -> str:
+    """The JSON in a text answer, without a ```json fence around it."""
+    m = re.search(r"```(?:json)?\s*(.*?)```", text, re.S)
+    return (m.group(1) if m else text).strip()
 
 
 def _via_claude_code(system: str, user: str, *, effort: str, purpose: str, json_schema: dict | None) -> tuple[dict, dict]:
@@ -149,7 +182,7 @@ def _friendly(e: Exception, model: str) -> LLMError:
     if isinstance(e, anthropic.AuthenticationError):
         if signin:
             return LLMError("Claude rejected your sign-in (it may have expired). "
-                            "In a terminal, run `ant auth login` again, then retry.")
+                            f"In a terminal, run `{auth.login_command()}` again, then retry.")
         return LLMError("Claude rejected the API key. Check ANTHROPIC_API_KEY in .env.")
     if isinstance(e, anthropic.PermissionDeniedError):
         who = "Your Claude Console account" if signin else "This API key"
@@ -206,6 +239,15 @@ def generate(
     max_tokens: int = 16000,
 ) -> tuple[T, dict]:
     """Run one structured-output request. Returns (parsed object, usage row)."""
+    if backend() == "antigravity":
+        data, usage = _via_antigravity(system, user, purpose=purpose, json_schema=to_json_output_format(schema)["schema"])
+        out = data.get("structured_output")
+        try:
+            parsed = schema.model_validate(out) if out is not None else schema.model_validate_json(_json_text(data.get("response") or ""))
+        except ValidationError as e:
+            raise LLMError("Gemini returned an answer in an unexpected format. Please try again.") from e
+        return parsed, usage
+
     if backend() == "claude_code":
         data, usage = _via_claude_code(system, user, effort=effort, purpose=purpose,
                                        json_schema=to_json_output_format(schema)["schema"])
@@ -252,6 +294,10 @@ def generate(
 
 def generate_text(system: str, user: str, *, effort: str, purpose: str, max_tokens: int = 32000) -> tuple[str, dict]:
     """Free-form text output (used for SVG illustrations). Always streams."""
+    if backend() == "antigravity":
+        data, usage = _via_antigravity(system, user, purpose=purpose, json_schema=None)
+        return str(data.get("response") or ""), usage
+
     if backend() == "claude_code":
         data, usage = _via_claude_code(system, user, effort=effort, purpose=purpose, json_schema=None)
         return str(data.get("result") or ""), usage
@@ -274,6 +320,11 @@ def generate_text(system: str, user: str, *, effort: str, purpose: str, max_toke
 
 def list_models() -> list[str]:
     model = config.get("claude_model")
+    if backend() == "antigravity":
+        try:
+            return [m["id"] for m in antigravity.models()]
+        except antigravity.AntigravityError as e:
+            raise LLMError(str(e)) from e
     if backend() == "claude_code":
         try:
             claude_code.require_ready()

@@ -1,6 +1,7 @@
-import { api, pollJob } from '../api.js';
+import { api, currentProfile, pollJob } from '../api.js';
 import { confirmDialog, h, overlay, paragraphs, toast } from '../dom.js';
 import { Stopwatch } from '../timer.js';
+import { nextPart, partOfRun } from '../testrun.js';
 import { timedControls } from '../timercontrols.js';
 
 const countWords = (text) => (text.match(/\S+/g) || []).filter((t) => /[A-Za-z0-9]/.test(t)).length;
@@ -19,13 +20,19 @@ export function writingPromptCard(task, spec) {
 }
 
 export async function writingExam(root, ctx, task, spec) {
-  const draftKey = `draft_task_${task.id}`;
+  const draftKey = `draft_${currentProfile()?.id}_task_${task.id}`; // task numbers are per profile
   const work = h('div', { class: 'pausable' }); // the prompt and editor, locked while the timer is paused
   const wcEl = h('span', { class: 'wordcount' }, '0 words');
   const textarea = h('textarea', {
     class: 'essay', spellcheck: 'false', autocomplete: 'off', autocorrect: 'off', autocapitalize: 'sentences',
     placeholder: task.kind === 'w1' ? 'Dear …,' : 'I prefer Option …',
   });
+  // A draft saved before profiles existed belongs to the profile that kept this computer's data: move it over.
+  const oldKey = `draft_task_${task.id}`;
+  if (currentProfile()?.computer_login && localStorage.getItem(oldKey) && !localStorage.getItem(draftKey)) {
+    localStorage.setItem(draftKey, localStorage.getItem(oldKey));
+    localStorage.removeItem(oldKey);
+  }
   textarea.value = localStorage.getItem(draftKey) || '';
   const submitBtn = h('button', { class: 'primary', onclick: () => submit(false) }, 'Submit for grading');
   let untimed = null;
@@ -72,6 +79,14 @@ export async function writingExam(root, ctx, task, spec) {
     const ov = overlay('Grading your writing', 'Sending to Claude…');
     try {
       const { attempt_id: attemptId, job_id: jobId } = await api.post('/api/writing/submit', { task_id: task.id, text, seconds_used: secondsUsed });
+      const run = await partOfRun(task.id);
+      if (run) { // full test: Claude grades in the background while the next part opens
+        localStorage.removeItem(draftKey);
+        ov.close();
+        window.onbeforeunload = null;
+        await nextPart(run, ctx);
+        return;
+      }
       const done = await pollJob(jobId, (j) => ov.update(j.message, j.progress), () => ctx.active);
       if (!done) return; // user left the page; the grade still lands in History
       localStorage.removeItem(draftKey);

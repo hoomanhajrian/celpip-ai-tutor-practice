@@ -1,109 +1,199 @@
-"""The 30-day study plan and the background "practice bank" that prepares its tasks ahead of time.
+"""The study plan: full practice tests spread out until your CELPIP test date, and the background
+"practice bank" that prepares the next tests ahead of time.
 
-Each day has 5 items in official test order: one Listening part, one Reading part, one Writing
-task and two Speaking tasks. Over 30 days that is 30 Listening parts (5 of each), 30 Reading parts
-(7-8 of each), 30 Writing tasks (15 emails, 15 surveys) and 60 Speaking tasks (7-8 of each).
+You give your test date and how many full tests a week you want. Each full test has the 20 scored
+parts in official order: Listening Parts 1-6, Reading Parts 1-4, Writing Tasks 1-2 and Speaking
+Tasks 1-8 (about 3 hours). Tests are spread evenly through each week, starting today. When there
+is room, the day before the real test is left free.
 
-The filler thread generates the plan's tasks one at a time, in day order, while the app is running
-and "bank_autofill" is on. It pauses when Claude reports a usage or rate limit and tries again later.
+In the database a test is a row of plan_tests, and plan_items.day holds the test number.
+
+The filler thread generates the parts of the next PREPARE_AHEAD unfinished tests, one at a time and
+in order, while the app is running and "bank_autofill" is on. It pauses when Claude reports a usage
+or rate limit and tries again later.
 """
 
 import logging
+import math
+import statistics
 import threading
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
-from .. import config, db
+from .. import config, db, profiles
 from ..llm import auth, claude, claude_code
 from ..specs import LISTENING_PARTS, READING_PARTS, SPEAKING_TASKS, WRITING_TASKS, section_of, spec_for
-from . import generation
+from . import generation, scoring
 
 log = logging.getLogger("celpip.plan")
 
-PLAN_DAYS = 30
-SPEAKING_ORDER = [k for k in SPEAKING_TASKS if k != "s0"]  # s1..s8
-READING_ORDER = list(READING_PARTS)
-LISTENING_ORDER = list(LISTENING_PARTS)
-WRITING_ORDER = list(WRITING_TASKS)
+# One full test, in official order. The unscored Speaking practice task is left out.
+FULL_TEST = [*LISTENING_PARTS, *READING_PARTS, *WRITING_TASKS, *(k for k in SPEAKING_TASKS if k != "s0")]
+SECTION_ORDER = ["listening", "reading", "writing", "speaking"]
+PREPARE_AHEAD = 2  # tests kept ready by the background preparation
+MAX_DAYS_AHEAD = 366
 MAX_FAILURES = 3
 
 
-def day_kinds(day: int) -> list[str]:
-    """The 5 task kinds for a plan day (1-based), in official test order."""
-    i = day - 1
-    return [
-        LISTENING_ORDER[i % len(LISTENING_ORDER)],
-        READING_ORDER[i % len(READING_ORDER)],
-        WRITING_ORDER[i % len(WRITING_ORDER)],
-        SPEAKING_ORDER[(2 * i) % len(SPEAKING_ORDER)],
-        SPEAKING_ORDER[(2 * i + 1) % len(SPEAKING_ORDER)],
-    ]
+# ---------------- making a plan ----------------
+
+def schedule(today: date, test_date: date, per_week: int) -> list[date]:
+    """The dates of the full practice tests: per_week tests in every 7 days from today, spread evenly."""
+    if not 1 <= per_week <= 7:
+        raise ValueError("Choose between 1 and 7 tests a week.")
+    days = (test_date - today).days
+    if days < 1:
+        raise ValueError("Your test date must be after today.")
+    if days > MAX_DAYS_AHEAD:
+        raise ValueError("Choose a test date within the next year.")
+    last = test_date - timedelta(days=2 if days >= 3 else 1)  # keep the day before the test free when there's room
+    offsets = sorted({math.floor(i * 7 / per_week + 0.5) for i in range(per_week)})  # e.g. 3 a week: days 0, 2, 5
+    out = []
+    week = today
+    while week <= last:
+        out += [week + timedelta(days=o) for o in offsets if week + timedelta(days=o) <= last]
+        week += timedelta(days=7)
+    return out
 
 
-def ensure_plan() -> None:
-    if db.query_one("SELECT COUNT(*) n FROM plan_items")["n"]:
-        return
+def configured() -> bool:
+    return bool(db.get_setting("plan_test_date"))
+
+
+def create_plan(test_date: date, per_week: int, today: date | None = None) -> None:
+    """Replace the plan. Parts the old plan prepared but you never tried are reused, so no Claude work is lost."""
+    dates = schedule(today or date.today(), test_date, per_week)
+    spare: dict[str, list[int]] = {}
+    for r in db.query("SELECT t.id, t.kind FROM plan_items p JOIN tasks t ON t.id = p.task_id WHERE t.status='ready' "
+                      "AND NOT EXISTS (SELECT 1 FROM attempts a WHERE a.task_id = t.id) ORDER BY p.day, p.slot"):
+        spare.setdefault(r["kind"], []).append(r["id"])
+    rows = []
+    for n, _ in enumerate(dates, 1):
+        for slot, kind in enumerate(FULL_TEST):
+            rows.append((n, slot, kind, spare[kind].pop(0) if spare.get(kind) else None))
     with db.connect() as c:
-        for day in range(1, PLAN_DAYS + 1):
-            for slot, kind in enumerate(day_kinds(day)):
-                c.execute("INSERT OR IGNORE INTO plan_items(day, slot, kind) VALUES(?,?,?)", (day, slot, kind))
-    if not db.get_setting("plan_started"):
-        db.set_setting("plan_started", db.now())
+        c.execute("DELETE FROM plan_items")
+        c.execute("DELETE FROM plan_tests")
+        c.executemany("INSERT INTO plan_tests(n, date) VALUES(?,?)", [(n, d.isoformat()) for n, d in enumerate(dates, 1)])
+        c.executemany("INSERT INTO plan_items(day, slot, kind, task_id) VALUES(?,?,?,?)", rows)
+    db.set_setting("plan_test_date", test_date.isoformat())
+    db.set_setting("plan_per_week", per_week)
+    db.set_setting("plan_started", db.now())
 
 
-def reset_plan() -> None:
-    """Start a fresh 30-day plan. Old tasks and attempts stay in History."""
+def clear_plan() -> None:
+    """Back to the set-up form. Tasks and attempts stay in the section pages and History."""
     db.execute("DELETE FROM plan_items")
-    db.set_setting("plan_started", None)
-    ensure_plan()
+    db.execute("DELETE FROM plan_tests")
+    for key in ("plan_test_date", "plan_per_week", "plan_started"):
+        db.set_setting(key, None)
 
 
-def items() -> list[dict]:
-    ensure_plan()
+# ---------------- reading the plan ----------------
+
+def items(test: int | None = None) -> list[dict]:
+    """Plan parts with their task and the latest attempt that didn't fail."""
     rows = db.query(
-        "SELECT p.id, p.day, p.slot, p.kind, p.task_id, p.failures, t.status task_status, t.title, "
-        "(SELECT a.id FROM attempts a WHERE a.task_id=p.task_id AND a.status='graded' ORDER BY a.id DESC LIMIT 1) attempt_id, "
-        "(SELECT MAX(a.overall) FROM attempts a WHERE a.task_id=p.task_id AND a.status='graded') level "
-        "FROM plan_items p LEFT JOIN tasks t ON t.id = p.task_id ORDER BY p.day, p.slot"
+        "SELECT p.id, p.day test, p.slot, p.kind, p.task_id, p.failures, t.status task_status, t.title, "
+        "a.id attempt_id, a.status attempt_status, a.overall level, "
+        "json_extract(a.result, '$.correct') correct, json_extract(a.result, '$.total') total "
+        "FROM plan_items p LEFT JOIN tasks t ON t.id = p.task_id "
+        "LEFT JOIN attempts a ON a.id = (SELECT MAX(b.id) FROM attempts b WHERE b.task_id = p.task_id AND b.status != 'failed') "
+        "WHERE ? IS NULL OR p.day = ? ORDER BY p.day, p.slot",
+        (test, test),
     )
     for r in rows:
         r["section"] = section_of(r["kind"])
         r["name"] = spec_for(r["kind"])["name"]
-        r["done"] = r["attempt_id"] is not None
-        r["level"] = int(r["level"]) if r["level"] is not None else None
+        r["submitted"] = r["attempt_id"] is not None
+        r["done"] = r["attempt_status"] == "graded"
+        r["level"] = int(r["level"]) if r["done"] and r["level"] is not None else None
         if r["task_id"] is None:
             r["task_status"] = None
     return rows
 
 
-def overview() -> dict:
-    rows = items()
-    days = []
-    for day in range(1, PLAN_DAYS + 1):
-        its = [r for r in rows if r["day"] == day]
-        days.append({"day": day, "items": its, "done": all(r["done"] for r in its),
-                     "ready": all(r["task_status"] == "ready" for r in its)})
-    next_day = next((d["day"] for d in days if not d["done"]), None)
-    ready_ahead = 0
-    for d in days:
-        if next_day is None or d["day"] < next_day:
-            continue
-        if not d["ready"]:
-            break
-        ready_ahead += 1
-    total = len(rows)
+def _section_results(parts: list[dict]) -> dict:
+    """Per-section score for one test, once every part of the section is graded."""
+    out = {}
+    for section in SECTION_ORDER:
+        its = [i for i in parts if i["section"] == section]
+        graded = [i for i in its if i["done"]]
+        res = {"parts": len(its), "submitted": sum(i["submitted"] for i in its), "graded": len(graded),
+               "level": None, "label": None}
+        if its and len(graded) == len(its):
+            if section in ("listening", "reading"):
+                correct, total = sum(i["correct"] or 0 for i in its), sum(i["total"] or 0 for i in its)
+                lvl = scoring.objective_level(section, correct, total)
+                res.update(level=lvl["level"], label=lvl["label"], correct=correct, total=total, approximate=True)
+            else:
+                lvl = scoring.round_half_up(statistics.fmean(i["level"] or 0 for i in its))
+                res.update(level=lvl, label=str(lvl))
+        out[section] = res
+    return out
+
+
+def _test_summary(n: int, day: str, parts: list[dict], today: date) -> dict:
+    submitted = sum(i["submitted"] for i in parts)
+    graded = sum(i["done"] for i in parts)
+    if graded == len(parts):
+        status = "done"
+    elif submitted == len(parts):
+        status = "grading"
+    else:
+        status = "in_progress" if submitted else "not_started"
     return {
-        "days": days,
-        "next_day": next_day,
-        "days_done": sum(d["done"] for d in days),
+        "n": n, "date": day, "status": status, "parts": len(parts), "submitted": submitted, "graded": graded,
+        "ready": sum(i["task_status"] == "ready" for i in parts),
+        "overdue": status in ("not_started", "in_progress") and day < today.isoformat(),
+        "sections": _section_results(parts),
+    }
+
+
+def _tests(today: date) -> list[dict]:
+    rows = items()
+    by_test: dict[int, list[dict]] = {}
+    for r in rows:
+        by_test.setdefault(r["test"], []).append(r)
+    return [_test_summary(t["n"], t["date"], by_test.get(t["n"], []), today)
+            for t in db.query("SELECT n, date FROM plan_tests ORDER BY n")]
+
+
+def detail(n: int, today: date | None = None) -> dict:
+    row = db.query_one("SELECT n, date FROM plan_tests WHERE n=?", (n,))
+    if not row:
+        raise KeyError(n)
+    parts = items(n)
+    return {**_test_summary(n, row["date"], parts, today or date.today()), "items": parts,
+            "total_tests": db.query_one("SELECT COUNT(*) n FROM plan_tests")["n"], "target": config.get("target_level")}
+
+
+def overview(today: date | None = None) -> dict:
+    today = today or date.today()
+    bank = {"autofill": bool(config.get("bank_autofill")), "ahead": PREPARE_AHEAD, **filler_state()}
+    if not configured():
+        old = db.query_one("SELECT COUNT(*) n FROM plan_items")["n"] > 0  # a 30-day plan from an earlier version
+        return {"configured": False, "today": today.isoformat(), "old_plan": old, "bank": bank}
+    tests = _tests(today)
+    unfinished = [t for t in tests if t["status"] in ("not_started", "in_progress")]
+    upcoming = unfinished[:PREPARE_AHEAD]
+    test_date = date.fromisoformat(db.get_setting("plan_test_date"))
+    bank.update(tests=[{"n": t["n"], "ready": t["ready"], "parts": t["parts"]} for t in upcoming],
+                ready=sum(t["ready"] for t in upcoming), total=sum(t["parts"] for t in upcoming))
+    return {
+        "configured": True,
+        "today": today.isoformat(),
+        "test_date": test_date.isoformat(),
+        "per_week": db.get_setting("plan_per_week"),
+        "days_left": (test_date - today).days,
         "started": db.get_setting("plan_started"),
-        "bank": {
-            "total": total,
-            "ready": sum(r["task_status"] == "ready" for r in rows),
-            "days_ready_ahead": ready_ahead,
-            "autofill": bool(config.get("bank_autofill")),
-            **filler_state(),
-        },
+        "tests": tests,
+        "next_test": unfinished[0]["n"] if unfinished else None,
+        "tests_done": sum(t["status"] in ("done", "grading") for t in tests),
+        "total_tests": len(tests),
+        "parts_per_test": len(FULL_TEST),
+        "target": config.get("target_level"),
+        "bank": bank,
     }
 
 
@@ -123,7 +213,7 @@ def _drop_failed(item_id: int, task_id: int, count_failure: bool = True) -> None
 
 
 def prepare_item(item_id: int) -> dict:
-    """For the Plan page's "Prepare now": returns {task_id} if ready, else starts a job and returns {task_id, job_id}."""
+    """For "Prepare now" and the test runner: returns {task_id} if ready, else starts a job and returns {task_id, job_id}."""
     from . import jobs
 
     item = db.query_one("SELECT p.*, t.status task_status FROM plan_items p LEFT JOIN tasks t ON t.id=p.task_id "
@@ -142,38 +232,50 @@ def prepare_item(item_id: int) -> dict:
 
 
 # ---------------- background filler ----------------
+# One thread prepares parts for the profile that used the app most recently, with that profile's
+# Claude account. Pauses (usage limits etc.) are remembered per profile.
 
-_filler = {"thread": None, "item_id": None, "current": None, "message": None,
-           "paused_until": None, "pause_reason": None, "last_error": None}
+_thread: threading.Thread | None = None
+_states: dict[str | None, dict] = {}
 _lock = threading.Lock()
 _wake = threading.Event()
 
 
+def _state(profile_id: str | None = None) -> dict:
+    if profile_id is None:
+        p = profiles.current()
+        profile_id = p["id"] if p else None
+    return _states.setdefault(profile_id, {"item_id": None, "current": None, "message": None,
+                                           "paused_until": None, "pause_reason": None, "last_error": None})
+
+
 def filler_state() -> dict:
-    paused = _filler["paused_until"]
+    st = _state()
+    paused = st["paused_until"]
     return {
-        "running": _filler["thread"] is not None and _filler["thread"].is_alive(),
-        "current": _filler["current"],
-        "message": _filler["message"],
+        "running": _thread is not None and _thread.is_alive(),
+        "current": st["current"],
+        "message": st["message"],
         "paused_until": paused.isoformat() if paused else None,
-        "pause_reason": _filler["pause_reason"],
-        "last_error": _filler["last_error"],
+        "pause_reason": st["pause_reason"],
+        "last_error": st["last_error"],
     }
 
 
 def start_filler() -> None:
+    global _thread
     with _lock:
-        if _filler["thread"] and _filler["thread"].is_alive():
+        if _thread and _thread.is_alive():
             return
-        t = threading.Thread(target=_loop, name="plan-filler", daemon=True)
-        _filler["thread"] = t
-        t.start()
+        _thread = threading.Thread(target=_loop, name="plan-filler", daemon=True)
+        _thread.start()
 
 
 def wake() -> None:
     """Re-check now (e.g. the user just turned autofill on)."""
-    _filler["paused_until"] = None
-    _filler["pause_reason"] = None
+    st = _state()
+    st["paused_until"] = None
+    st["pause_reason"] = None
     _wake.set()
 
 
@@ -189,11 +291,16 @@ def _claude_ready() -> bool:
 
 
 def _next_item() -> dict | None:
+    """The first part still to prepare in the next PREPARE_AHEAD tests that aren't fully taken yet."""
+    if not configured():
+        return None
     return db.query_one(
         "SELECT p.id, p.day, p.kind, p.task_id, t.status task_status FROM plan_items p "
         "LEFT JOIN tasks t ON t.id=p.task_id "
-        "WHERE (p.task_id IS NULL OR t.status IS NULL OR t.status='failed') AND p.failures < ? "
-        "ORDER BY p.day, p.slot LIMIT 1", (MAX_FAILURES,))
+        "WHERE p.day IN (SELECT DISTINCT q.day FROM plan_items q WHERE NOT EXISTS "
+        "  (SELECT 1 FROM attempts a WHERE a.task_id = q.task_id AND a.status != 'failed') ORDER BY q.day LIMIT ?) "
+        "AND (p.task_id IS NULL OR t.status IS NULL OR t.status='failed') AND p.failures < ? "
+        "ORDER BY p.day, p.slot LIMIT 1", (PREPARE_AHEAD, MAX_FAILURES))
 
 
 def _pause_for(error: str) -> int | None:
@@ -208,59 +315,69 @@ def _pause_for(error: str) -> int | None:
 
 
 class _Progress:
-    def __init__(self, label: str):
+    def __init__(self, label: str, state: dict | None = None):
         self.label = label
+        self.state = state if state is not None else _state()
 
     def progress(self, fraction: float, message: str) -> None:
-        _filler["message"] = message
+        self.state["message"] = message
+
+
+def _step() -> float:
+    """Prepare one part for the current profile. Returns how long to wait before the next step."""
+    st = _state()
+    if not config.get("bank_autofill"):
+        st["current"] = st["message"] = None
+        return 60
+    paused = st["paused_until"]
+    if paused and datetime.now(timezone.utc) < paused:
+        return min(300, (paused - datetime.now(timezone.utc)).total_seconds())
+    st["paused_until"] = st["pause_reason"] = None
+    if not _claude_ready():
+        st["pause_reason"] = "Claude isn't connected yet."
+        return 300
+    item = _next_item()
+    if not item:
+        st["current"] = st["message"] = None
+        return 600
+    if item["task_id"]:  # e.g. interrupted by a restart
+        _drop_failed(item["id"], item["task_id"], count_failure=False)
+    label = f"Test {item['day']} · {spec_for(item['kind'])['name']}"
+    st.update(item_id=item["id"], current=label, message="Starting…")
+    task_id = _assign_new_task(item["id"], item["kind"])
+    try:
+        generation.run_generation(_Progress(label, st), item["kind"], task_id)
+        st["last_error"] = None
+    except db.ProfileGone:
+        return 10  # the profile was deleted meanwhile
+    except Exception as e:  # noqa: BLE001 - keep the filler alive
+        msg = str(e)
+        st["last_error"] = f"{label}: {msg}"
+        log.warning("Plan filler: %s failed: %s", label, msg)
+        wait = _pause_for(msg)
+        # A usage limit or connection problem isn't the task's fault, so it doesn't count as a failure.
+        _drop_failed(item["id"], task_id, count_failure=not wait)
+        if wait:
+            st["paused_until"] = datetime.now(timezone.utc) + timedelta(seconds=wait)
+            st["pause_reason"] = msg
+        else:
+            return 60
+    finally:
+        st.update(item_id=None, current=None, message=None)
+    return 10  # be gentle with the plan's usage limits
 
 
 def _loop() -> None:
     log.info("Plan filler started")
     while True:
         try:
-            if not config.get("bank_autofill"):
-                _filler["current"] = _filler["message"] = None
-                _sleep(60)
-                continue
-            paused = _filler["paused_until"]
-            if paused and datetime.now(timezone.utc) < paused:
-                _sleep(min(300, (paused - datetime.now(timezone.utc)).total_seconds()))
-                continue
-            _filler["paused_until"] = _filler["pause_reason"] = None
-            if not _claude_ready():
-                _filler["pause_reason"] = "Claude isn't connected yet."
-                _sleep(300)
-                continue
-            ensure_plan()
-            item = _next_item()
-            if not item:
-                _filler["current"] = _filler["message"] = None
-                _sleep(600)
-                continue
-            if item["task_id"]:  # e.g. interrupted by a restart
-                _drop_failed(item["id"], item["task_id"], count_failure=False)
-            label = f"Day {item['day']} · {spec_for(item['kind'])['name']}"
-            _filler.update(item_id=item["id"], current=label, message="Starting…")
-            task_id = _assign_new_task(item["id"], item["kind"])
-            try:
-                generation.run_generation(_Progress(label), item["kind"], task_id)
-                _filler["last_error"] = None
-            except Exception as e:  # noqa: BLE001 - keep the filler alive
-                msg = str(e)
-                _filler["last_error"] = f"{label}: {msg}"
-                log.warning("Plan filler: %s failed: %s", label, msg)
-                wait = _pause_for(msg)
-                # A usage limit or connection problem isn't the task's fault, so it doesn't count as a failure.
-                _drop_failed(item["id"], task_id, count_failure=not wait)
-                if wait:
-                    _filler["paused_until"] = datetime.now(timezone.utc) + timedelta(seconds=wait)
-                    _filler["pause_reason"] = msg
-                else:
-                    _sleep(60)
-            finally:
-                _filler.update(item_id=None, current=None, message=None)
-            _sleep(10)  # be gentle with the plan's usage limits
+            profile = profiles.last_active()
+            if profile is None:
+                wait = 60
+            else:
+                with profiles.use(profile):
+                    wait = _step()
+            _sleep(wait)
         except Exception:  # noqa: BLE001
             log.exception("Plan filler error")
             time.sleep(60)

@@ -1,6 +1,7 @@
 """Runtime configuration: secrets from .env, tunables from the settings table (editable in the UI)."""
 
 import os
+import re
 
 from dotenv import load_dotenv
 
@@ -12,6 +13,8 @@ DEFAULTS = {
     # Claude
     # Backend: "api" = Claude API (Console credits / API key); "claude_code" = the official `claude`
     # CLI signed in with the user's own claude.ai subscription (personal use only).
+    # "antigravity" = Gemini through the official Google Antigravity CLI (`agy`), signed in with the user's
+    # own Google account; only for the profile that uses this computer's own sign-ins (app/llm/antigravity.py).
     "claude_backend": "api",
     # Credentials: "auto" = `ant auth login` sign-in if present, else ANTHROPIC_API_KEY;
     # "signin" = sign-in only; "api_key" = API key only. See app/llm/auth.py.
@@ -21,6 +24,8 @@ DEFAULTS = {
     "claude_effort_generation": "medium",
     "claude_effort_light": "low",
     "claude_fallbacks": True,
+    # Antigravity model slug from `agy models`; "" = the account's default model
+    "agy_model": "",
     # Speaking pictures (Tasks 3, 4, 8): Claude draws an SVG illustration of the scene
     "scene_illustrations": True,
     # 30-day plan: prepare the plan's practice tasks in the background (uses Claude; see app/services/plan.py)
@@ -59,8 +64,10 @@ def update(values: dict) -> dict:
         default = DEFAULTS[key]
         if key == "claude_auth" and value not in ("auto", "signin", "api_key"):
             continue
-        if key == "claude_backend" and value not in ("api", "claude_code"):
+        if key == "claude_backend" and value not in ("api", "claude_code", "antigravity"):
             continue
+        if key == "agy_model" and not re.fullmatch(r"([A-Za-z0-9][A-Za-z0-9 ._()\-]{0,79})?", str(value).strip()):
+            continue  # a model slug or display name from `agy models`, never something that looks like a flag
         if isinstance(default, bool):
             value = bool(value)
         elif isinstance(default, int) and not isinstance(default, bool):

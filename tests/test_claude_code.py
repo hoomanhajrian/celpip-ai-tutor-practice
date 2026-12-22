@@ -51,7 +51,7 @@ def fake_cc(monkeypatch, tmp_path):
     monkeypatch.setenv("FAKE_CC_RESPONSE", str(response))
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-must-not-reach-claude-code")
     monkeypatch.setenv("CLAUDECODE", "1")
-    monkeypatch.setattr(claude_code, "_status_cache", None)
+    monkeypatch.setattr(claude_code, "_status_cache", {})
     config.update({"claude_backend": "claude_code", "claude_model": "claude-opus-5-5"})
 
     def set_response(data):
@@ -59,7 +59,7 @@ def fake_cc(monkeypatch, tmp_path):
 
     yield log, set_response
     config.update({"claude_backend": "api"})
-    claude_code._status_cache = None
+    claude_code._status_cache.clear()
 
 
 def test_generate_runs_claude_code_safely(fake_cc):
@@ -129,10 +129,10 @@ def test_old_version_and_logged_out_are_reported(fake_cc, monkeypatch):
 
 def test_missing_cli(monkeypatch, tmp_path):
     monkeypatch.setenv("CELPIP_CLAUDE_CLI", str(tmp_path / "nope"))
-    monkeypatch.setattr(claude_code, "_status_cache", None)
+    monkeypatch.setattr(claude_code, "_status_cache", {})
     st = claude_code.status(refresh=True)
     assert not st["found"] and "isn't installed" in st["problem"]
-    claude_code._status_cache = None
+    claude_code._status_cache.clear()
 
 
 def test_health_shows_claude_code_without_personal_details(fake_cc):

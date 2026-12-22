@@ -1,6 +1,7 @@
 import { api, pollJob } from '../api.js';
 import { h, overlay, paragraphs, toast } from '../dom.js';
 import { beep, openMic, Recorder } from '../recorder.js';
+import { nextPart, partOfRun } from '../testrun.js';
 import { timedControls } from '../timercontrols.js';
 
 function optionCard(opt, { selected = false, onclick = null, tag = null } = {}) {
@@ -173,6 +174,12 @@ export async function speakingExam(root, ctx, task, spec) {
       form.append('audio', blob, `answer.${blob.type.includes('ogg') ? 'ogg' : blob.type.includes('mp4') ? 'm4a' : 'webm'}`);
       const { attempt_id: attemptId, job_id: jobId } = await api.upload('/api/speaking/submit', form);
       window.onbeforeunload = null;
+      const run = await partOfRun(task.id);
+      if (run) { // full test: grading runs in the background while the next part opens
+        ov.close();
+        await nextPart(run, ctx);
+        return;
+      }
       const done = await pollJob(jobId, (j) => ov.update(j.message, j.progress), () => ctx.active);
       if (!done) return; // user left the page; the grade still lands in History
       ov.close();

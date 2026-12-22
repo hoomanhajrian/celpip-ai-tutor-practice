@@ -71,7 +71,7 @@ def synthesize_listening(task_id: int, s, job=None) -> tuple[dict, dict]:
     import soundfile as sf
 
     voices = assign_voices(s.speakers)
-    out_dir = db.AUDIO_DIR / "listening" / f"task_{task_id}"
+    out_dir = db.audio_dir() / "listening" / f"task_{task_id}"
     out_dir.mkdir(parents=True, exist_ok=True)
     speed = float(config.get("tts_speed"))
     files = {}
@@ -81,5 +81,5 @@ def synthesize_listening(task_id: int, s, job=None) -> tuple[dict, dict]:
         audio, sr = synthesize_lines([(voices[ln.speaker], ln.text) for ln in seg.lines], speed)
         path = out_dir / f"{seg.id}.wav"
         sf.write(str(path), audio, sr)
-        files[seg.id] = str(path.relative_to(db.AUDIO_DIR))
+        files[seg.id] = str(path.relative_to(db.audio_dir()))
     return files, voices

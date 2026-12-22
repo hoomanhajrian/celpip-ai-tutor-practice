@@ -4,37 +4,60 @@ import logging
 import os
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import db, security
+from . import db, profiles, security
 from .routers import attempts, core, guide, plan, progress, tasks
+from .routers import profiles as profiles_router
 from .services import plan as plan_service
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("celpip")
 
-db.init_db()
+# Each profile has its own database; an install from before profiles becomes the first profile.
+profiles.migrate_legacy()
+profiles.init_all()
 
 
 @asynccontextmanager
 async def lifespan(_app):
-    # Prepares the 30-day plan's practice tasks in the background while the app runs
-    # (only when "Prepare practice in the background" is on).
+    # Prepares the study plan's next tests in the background while the app runs, for the profile
+    # that used the app last (only when its "Keep the next tests ready" is on).
     if not os.getenv("CELPIP_DISABLE_FILLER"):
         plan_service.start_filler()
     yield
 
 
 app = FastAPI(title="CELPIP Claude Tutor Practice", lifespan=lifespan)
-for r in (core.router, tasks.router, attempts.router, progress.router, plan.router, guide.router):
+for r in (profiles_router.router, core.router, tasks.router, attempts.router, progress.router, plan.router, guide.router):
     app.include_router(r)
 
 STATIC_DIR = db.BASE_DIR / "static"
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
-app.mount("/media/audio", StaticFiles(directory=db.AUDIO_DIR), name="audio")
-app.mount("/media/images", StaticFiles(directory=db.IMAGE_DIR), name="images")
+
+
+PUBLIC_API = ("/api/profiles", "/api/ping")  # usable before a profile is chosen
+
+
+def _needs_profile(path: str) -> bool:
+    if path.startswith("/media/"):
+        return True
+    return path.startswith("/api/") and not any(path == p or path.startswith(p + "/") for p in PUBLIC_API)
+
+
+@app.get("/media/{kind}/{path:path}")
+def media(kind: str, path: str):
+    """The current profile's recordings, Listening audio and pictures."""
+    base = {"audio": db.audio_dir, "images": db.image_dir}.get(kind)
+    if base is None:
+        raise HTTPException(404)
+    root = base().resolve()
+    target = (root / path).resolve()
+    if not target.is_relative_to(root) or not target.is_file():
+        raise HTTPException(404)
+    return FileResponse(target)
 
 
 @app.middleware("http")
@@ -46,6 +69,19 @@ async def private_and_secure(request, call_next):
         log.warning("Blocked %s %s from %s: %s", request.method, request.url.path,
                     request.client.host if request.client else "?", reason)
         response = JSONResponse({"detail": reason}, status_code=403)
+    elif _needs_profile(request.url.path):
+        profile = profiles.get(request.cookies.get(profiles.COOKIE))
+        sent = request.headers.get("x-celpip-profile")
+        if not profile:
+            response = JSONResponse({"detail": "Choose who is practising first.", "code": "no_profile"}, status_code=401)
+        elif sent and sent != profile["id"]:
+            # This tab was opened as another profile; never let it write into the new one's data.
+            response = JSONResponse({"detail": "The profile was switched in another tab. Reload this page to "
+                                     "continue as the current profile.", "code": "profile_changed"}, status_code=409)
+        else:
+            profiles.mark_active(profile["id"])
+            with profiles.use(profile):
+                response = await call_next(request)
     else:
         response = await call_next(request)
     if request.url.path.startswith("/media/images/"):

@@ -1,5 +1,6 @@
 import { api } from '../api.js';
 import { confirmDialog, h, levelClass, toast } from '../dom.js';
+import { nextPart, partOfRun } from '../testrun.js';
 import { timedControls } from '../timercontrols.js';
 
 // Render passage text, turning [[qN]] markers into dropdowns bound to answers[qN].
@@ -102,6 +103,8 @@ export async function readingExam(root, ctx, task, spec) {
     try {
       const res = await api.post('/api/objective/submit', { task_id: task.id, answers, seconds_used: countdown.totalActive() });
       window.onbeforeunload = null;
+      const run = await partOfRun(task.id);
+      if (run) { await nextPart(run, ctx); return; } // full test: results wait until the end
       location.hash = `#/attempt/${res.attempt_id}`;
     } catch (e) {
       submitted = false;

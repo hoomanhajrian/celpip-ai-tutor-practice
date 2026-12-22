@@ -14,7 +14,7 @@ open_url() {
   fi
 }
 
-if curl -fs -o /dev/null --max-time 2 "$URL/api/health"; then
+if curl -fs -o /dev/null --max-time 2 "$URL/api/ping"; then
   echo "CELPIP Claude Tutor Practice is already running. Opening $URL"
   open_url "$URL"
   sleep 1
@@ -24,7 +24,7 @@ fi
 # Open the browser as soon as the server answers.
 (
   for _ in $(seq 1 240); do
-    if curl -fs -o /dev/null --max-time 2 "$URL/api/health"; then
+    if curl -fs -o /dev/null --max-time 2 "$URL/api/ping"; then
       open_url "$URL"
       exit 0
     fi

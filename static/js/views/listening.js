@@ -1,5 +1,6 @@
 import { api, specs } from '../api.js';
 import { h, toast } from '../dom.js';
+import { nextPart, partOfRun } from '../testrun.js';
 import { timedControls } from '../timercontrols.js';
 import { objectiveSummary, questionCard } from './reading.js';
 
@@ -94,6 +95,8 @@ export async function listeningExam(root, ctx, task, spec) {
     try {
       const res = await api.post('/api/objective/submit', { task_id: task.id, answers });
       window.onbeforeunload = null;
+      const run = await partOfRun(task.id);
+      if (run) { await nextPart(run, ctx); return; } // full test: results wait until the end
       location.hash = `#/attempt/${res.attempt_id}`;
     } catch (e) {
       finished = false;

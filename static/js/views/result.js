@@ -37,7 +37,7 @@ function dimensionCard(d, passes) {
   return h('div', { class: 'card dim stack' },
     h('div', { class: 'row spread' }, h('strong', {}, d.label), h('span', { class: 'score' }, d.score)),
     bar(d.score, 12, levelClass(d.score)),
-    d.model_score !== d.score ? h('small', { class: 'muted' }, `Claude gave ${d.model_score}; capped by an app rule (see below).`) : null,
+    d.model_score !== d.score ? h('small', { class: 'muted' }, `The grader gave ${d.model_score}; capped by an app rule (see below).`) : null,
     passes > 1 ? h('small', { class: 'muted' }, `Passes: ${d.passes.join(', ')}${d.spread > 1 ? ' — graders disagreed' : ''}`) : null,
     h('p', {}, d.reasoning),
     d.evidence?.length ? h('div', {}, d.evidence.map((e) => h('blockquote', {}, `“${e}”`))) : null,

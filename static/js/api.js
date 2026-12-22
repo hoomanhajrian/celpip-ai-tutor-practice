@@ -1,5 +1,12 @@
+// The profile this tab works as. Sent with every request, so a tab left open as one profile can't
+// change another profile's data after someone switches profiles in another tab.
+let profile = null;
+export const currentProfile = () => profile;
+export function setProfile(p) { profile = p || null; }
+
 async function request(method, url, body, isForm = false) {
   const opts = { method, headers: {} };
+  if (profile) opts.headers['X-Celpip-Profile'] = profile.id;
   if (body !== undefined) {
     if (isForm) opts.body = body;
     else { opts.headers['Content-Type'] = 'application/json'; opts.body = JSON.stringify(body); }
@@ -12,7 +19,9 @@ async function request(method, url, body, isForm = false) {
   }
   if (!res.ok) {
     let detail = '';
-    try { detail = (await res.json()).detail; } catch { /* not JSON */ }
+    let code = '';
+    try { ({ detail, code } = await res.json()); } catch { /* not JSON */ }
+    if (code === 'no_profile' || code === 'profile_changed') window.dispatchEvent(new CustomEvent('celpip:profile', { detail: code }));
     if (Array.isArray(detail)) detail = detail.map((d) => d.msg).join('; ');
     throw new Error(detail || `Request failed (${res.status})`);
   }

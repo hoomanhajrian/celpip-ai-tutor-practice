@@ -4,6 +4,7 @@ facts (code) -> N independent Claude grades (structured) -> per-dimension median
 -> overall level computed in code -> saved with mistakes for the mistake bank.
 """
 
+import contextvars
 import statistics
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -139,7 +140,9 @@ def _grade_passes(schema, system: str, user: str, purpose: str) -> list:
     if passes == 1:
         return [one(0)]
     with ThreadPoolExecutor(max_workers=passes) as pool:
-        return list(pool.map(one, range(passes)))
+        # Each pass runs for the same profile (its settings, usage log and Claude account).
+        futures = [pool.submit(contextvars.copy_context().run, one, i) for i in range(passes)]
+        return [f.result() for f in futures]
 
 
 def _finalize(attempt_id: int, section: str, dims: list[str], grades: list, facts: dict, extra: dict) -> dict:
@@ -208,7 +211,7 @@ def grade_writing(job, attempt_id: int) -> dict:
         f"\n\n# Response\n<response>\n{attempt['response']}\n</response>"
     )
     passes = int(config.get("precise_passes")) if config.get("precise_mode") else 1
-    job.progress(0.1, f"Grading with Claude ({passes} pass{'es' if passes > 1 else ''})…")
+    job.progress(0.1, f"Grading with {claude.provider_name()} ({passes} pass{'es' if passes > 1 else ''})…")
     try:
         grades = _grade_passes(WritingGrade, system, user, "grade-writing")
     except Exception as e:
@@ -226,7 +229,7 @@ def grade_speaking(job, attempt_id: int) -> dict:
     extra_info = attempt["facts"] or {}
     try:
         job.progress(0.05, "Transcribing your recording locally (Whisper)…")
-        tr = speech.transcribe(db.DATA_DIR / attempt["audio_path"])
+        tr = speech.transcribe(db.home() / attempt["audio_path"])
         facts = speech.fluency_metrics(tr["words"], spec["speak"], tr["duration"])
         db.execute(
             "UPDATE attempts SET transcript=?, facts=? WHERE id=?",
@@ -253,7 +256,7 @@ def grade_speaking(job, attempt_id: int) -> dict:
             + f"\n# Transcript\n<transcript>\n{tr['text'] or '(no speech detected)'}\n</transcript>"
         )
         passes = int(config.get("precise_passes")) if config.get("precise_mode") else 1
-        job.progress(0.5, f"Grading with Claude ({passes} pass{'es' if passes > 1 else ''})…")
+        job.progress(0.5, f"Grading with {claude.provider_name()} ({passes} pass{'es' if passes > 1 else ''})…")
         grades = _grade_passes(SpeakingGrade, system, user, "grade-speaking")
     except Exception as e:
         db.execute("UPDATE attempts SET status='failed', error=? WHERE id=?", (str(e), attempt_id))
