@@ -5,7 +5,7 @@ from pydantic import BaseModel
 
 from .. import config, db, profiles
 from ..llm import antigravity, auth, claude, claude_code
-from ..services import jobs, speech, tts
+from ..services import jobs, signin, speech, tts
 from ..specs import SECTION_KINDS, public_specs, section_of
 
 router = APIRouter(prefix="/api")
@@ -24,8 +24,11 @@ def health():
     cc = claude_code.status() if backend == "claude_code" else None
     ag = antigravity.status() if backend == "antigravity" else None
     profile = profiles.current() or {}
+    owner = next((p for p in profiles.all_profiles() if p.get("computer_login")), None)
     return {
-        "profile": {"name": profile.get("name"), "computer_login": bool(profile.get("computer_login"))},
+        "profile": {"id": profile.get("id"), "name": profile.get("name"), "computer_login": bool(profile.get("computer_login"))},
+        # The profile that uses this computer's own sign-ins, if it isn't this one (to offer moving them here).
+        "computer_profile": owner["name"] if owner and owner["id"] != profile.get("id") else None,
         "claude_backend": backend,
         # Which API credential would be used. Never includes the key or token itself.
         "claude_auth": claude_auth,
@@ -41,6 +44,37 @@ def health():
         "whisper_ready": speech.model_downloaded(),
         "kokoro_ready": tts.available(),
     }
+
+
+def _signin(fn, kind: str):
+    if kind not in signin.KINDS:
+        raise HTTPException(404, "Unknown sign-in.")
+    try:
+        return fn(kind)
+    except signin.SignInError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@router.post("/signin/{kind}")
+def signin_start(kind: str):
+    """Start the CLI's own browser sign-in for this profile (Claude Code or Antigravity)."""
+    return _signin(signin.start, kind)
+
+
+@router.get("/signin/{kind}")
+def signin_state(kind: str):
+    return _signin(signin.state, kind)
+
+
+@router.delete("/signin/{kind}")
+def signin_cancel(kind: str):
+    return _signin(signin.cancel, kind)
+
+
+@router.post("/signin/{kind}/signout")
+def signin_signout(kind: str):
+    """Sign this profile's own login out (never the computer's own sign-in)."""
+    return _signin(signin.sign_out, kind)
 
 
 @router.get("/specs")

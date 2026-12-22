@@ -175,7 +175,7 @@ The app can also use Gemini through Google's official Antigravity CLI (`agy`), s
 
 Before you choose it:
 - **Google may use what you send.** Under Google's [Antigravity terms](https://antigravity.google/terms/), Google uses prompts and answers (your essays and speech transcripts) to improve its products and models, and people at Google may review them, unless you turn that off with the Enable Telemetry setting in Antigravity.
-- **Each person uses their own Google account.** Google's terms allow running the CLI in headless mode from another program, but not sharing one person's plan between several people. The profile that uses this computer's own sign-ins uses the normal `agy` login. Every other profile signs in with its own Google account: **Settings → Status** shows the command, which keeps that login in the profile's own folder (`data/profiles/<id>/antigravity/`) instead of the system keyring. Open the link it prints, sign in with your own Google account, and paste the code back. Two profiles on the same Google account are refused. Separate logins work on Linux; on macOS and Windows `agy` always uses the system keychain, so there only the computer's own profile can choose Gemini.
+- **Each person uses their own Google account.** Google's terms allow running the CLI in headless mode from another program, but not sharing one person's plan between several people. The profile that uses this computer's own sign-ins uses the normal `agy` login. Every other profile signs in with its own Google account: press **Sign in with Google** in **Settings → Status**. The login is kept in the profile's own folder (`data/profiles/<id>/antigravity/`) instead of the system keyring. (**Settings → Status** also shows a terminal command that does the same.) Two profiles on the same Google account are refused. Separate logins work on Linux; on macOS and Windows `agy` always uses the system keychain, so there only the computer's own profile can choose Gemini.
 - **Locked down.** Every call denies all of the CLI's tools (shell commands, file reads and writes, web, MCP), runs from an empty folder (`~/.cache/celpip-claude-tutor-practice/antigravity`) and drops `GEMINI_API_KEY` and Google Cloud settings from its environment, so it always runs on your Google plan. Afterwards the app deletes the call's conversation from `agy`'s local history (`agy conversations clean`), so your essays don't pile up there.
 - **Usage limits:** calls count against your plan's Antigravity quota, which refreshes weekly (free) or every few hours (Pro and Ultra). When it runs out, the app says so; background preparation waits and tries again later.
 - **CLI path:** if `agy` isn't on your PATH or in `~/.local/bin`, set `CELPIP_AGY_CLI=/path/to/agy` in `.env`.
@@ -191,7 +191,9 @@ The first page asks **Who's practising?** Pick your profile, or add one. Each pr
 **Each person uses their own Claude or Google account.** Claude Code on a subscription and Antigravity on a Google plan are for their owner only, and on the API, whoever owns the account pays. So:
 
 - **One profile can use the Claude and Google sign-ins already set up on the computer**, usually the person who installed the app. Tick that box when you create it; "My profile" from an upgrade has it already. To give them to another profile (for example, the one with your own name), use **Edit** on **Manage profiles**.
-- **Every other profile connects its own account.** **Settings → Status** shows the command for that profile:
+- **Every other profile connects its own account with one button.** With Claude Code or Gemini chosen, **Settings → Status** (and the warning on each section page) has **Sign in with Claude** or **Sign in with Google**. The app starts the official CLI's own sign-in for that profile and opens the sign-in page in a new tab. Sign in there with your own account; the CLI saves the login in the profile's folder, and the app notices when you're done. The app never sees your password or any code or token.
+- **Your own second profile?** If the warning shows up in a profile that is yours, and the computer's sign-ins are also yours, press **This is me: use this computer's sign-ins here** instead. It moves them from the other profile (which then needs its own sign-in).
+- **Or use a terminal.** **Settings → Status** also shows the command for that profile:
   - Claude Code: `CLAUDE_CONFIG_DIR="…/data/profiles/<id>/claude-code" claude`, then type `/login` and sign in with your own Claude account. This login is kept in the profile's folder, apart from the computer's own Claude Code login. On Windows the command starts with `$env:CLAUDE_CONFIG_DIR=…`, so run it in a new PowerShell window.
   - Claude API: `ant --profile celpip-<id> auth login`. It's a named sign-in kept by `ant`, apart from the computer's own.
   - Gemini (Linux): `DBUS_SESSION_BUS_ADDRESS=… HOME="…/data/profiles/<id>/antigravity" agy login --no-browser`. See [Option C](#option-c-gemini-through-google-antigravity-your-google-account).
@@ -258,6 +260,7 @@ Settings shows your actual token usage and estimated spend. You can switch to a 
 
 ```
 app/main.py               FastAPI app (binds 127.0.0.1); picks the profile for each request
+app/services/signin.py    "Sign in with Claude / Google": runs the CLI's own browser sign-in for a profile
 app/profiles.py           profiles: one data folder and one Claude sign-in per person
 app/security.py           keeps the app private: this computer only, no other websites
 app/specs.py              official structure, timings and limits

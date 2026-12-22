@@ -1,6 +1,7 @@
 import { api, pollJob, specs } from '../api.js';
 import { fmtDate, h, levelClass, overlay, toast } from '../dom.js';
 import { icon, pageHead } from '../icons.js';
+import { needsSignIn, signInPanel } from '../signin.js';
 
 const INTRO = {
   writing: 'Two tasks, 150–200 words each. Graded by Claude on Content/Coherence, Vocabulary, Readability and Task Fulfillment.',
@@ -13,14 +14,18 @@ const TITLES = { writing: 'Writing', speaking: 'Speaking', reading: 'Reading', l
 export async function healthWarnings(section) {
   const health = await api.get('/api/health');
   const out = [];
-  if (!health.claude_ready && health.claude_backend === 'antigravity') {
-    out.push(h('div', { class: 'card warn' },
-      h('strong', {}, 'Gemini (Antigravity) isn\'t ready. '), health.antigravity.problem, ' ',
-      'Generating and grading need it (or switch the backend in ', h('a', { href: '#/settings' }, 'Settings'), ').'));
-  } else if (!health.claude_ready && health.claude_backend === 'claude_code') {
-    out.push(h('div', { class: 'card warn' },
-      h('strong', {}, 'Claude Code isn\'t ready. '), health.claude_code.problem, ' ',
-      'Generating and grading need it (or switch the backend in ', h('a', { href: '#/settings' }, 'Settings'), ').'));
+  const signIn = needsSignIn(health);
+  if (!health.claude_ready && (health.claude_backend === 'antigravity' || health.claude_backend === 'claude_code')) {
+    const gemini = health.claude_backend === 'antigravity';
+    const st = gemini ? health.antigravity : health.claude_code;
+    // Not signed in yet: a button does it (the problem text with the terminal command is for everything else).
+    const why = signIn && !st.shared_account
+      ? `${gemini ? 'Antigravity' : 'Claude Code'} isn't signed in${health.profile.computer_login ? '' : ' for this profile'} yet. `
+      : `${st.problem} `;
+    out.push(h('div', { class: 'card warn stack' },
+      h('div', {}, h('strong', {}, `${gemini ? 'Gemini (Antigravity)' : 'Claude Code'} isn't ready. `), why,
+        'Generating and grading need it (or switch the backend in ', h('a', { href: '#/settings' }, 'Settings'), ').'),
+      signIn ? signInPanel(signIn, health) : null));
   } else if (!health.claude_ready) {
     const mode = health.claude_auth.mode;
     out.push(h('div', { class: 'card warn' },
