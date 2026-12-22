@@ -3,6 +3,7 @@
 Structured outputs, prompt caching, effort control, refusal fallback and usage logging. Every caller
 goes through generate() / generate_text(), whichever backend Settings picks."""
 
+import contextvars
 import os
 import re
 import threading
@@ -103,6 +104,10 @@ def cost_usd(model: str, usage) -> float | None:
     ) / 1_000_000
 
 
+# The last call made in this job or request: which model and backend actually answered.
+last_usage: contextvars.ContextVar[dict | None] = contextvars.ContextVar("last_usage", default=None)
+
+
 def _record_usage(model: str, purpose: str, usage, provider: str = "claude") -> dict:
     row = {
         "model": model,
@@ -120,6 +125,7 @@ def _record_usage(model: str, purpose: str, usage, provider: str = "claude") -> 
         (provider, model, purpose, row["input_tokens"], row["output_tokens"], row["cache_read_tokens"],
          row["cache_write_tokens"], row["cost_usd"], db.now()),
     )
+    last_usage.set(row)
     return row
 
 
@@ -139,8 +145,8 @@ def provider_name() -> str:
 
 
 def _via_antigravity(system: str, user: str, *, purpose: str, json_schema: dict | None) -> tuple[dict, dict]:
-    model = config.get("agy_model") or None
     try:
+        model = config.get("agy_model") or antigravity.auto_model()
         data = antigravity.run(system, user, model=model, json_schema=json_schema)
     except antigravity.AntigravityError as e:
         raise LLMError(str(e)) from e

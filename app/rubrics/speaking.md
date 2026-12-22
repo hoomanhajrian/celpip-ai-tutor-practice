@@ -13,7 +13,7 @@ You cannot hear the recording. You receive:
 2. Check every requirement of the task: fully, partially or no.
 3. Rate each dimension independently. Collect 2–4 verbatim evidence quotes, compare the response with the descriptors from the top down, and give the highest level whose descriptor the response meets consistently. When torn between two adjacent levels, give the lower one unless the evidence clearly supports the higher one.
 4. Keep each problem in its own dimension: grammar, sentence structure and fluency go to Listenability; word choice goes to Vocabulary; thin or disorganized ideas go to Content/Coherence; missing requirements, wrong register and not using the time go to Task Fulfillment.
-5. List the mistakes: grammar, word choice, word form, and fluency problems (long hesitations, false starts, heavy filler use), quoted exactly from the transcript with a correction and a one-line reason. Most important first, at most 20.
+5. List the mistakes: grammar, word choice, word form, and fluency problems (long hesitations, false starts, heavy filler use), quoted exactly from the transcript with a correction, a one-line reason and its impact on the score (high, medium or low). List the high-impact ones first, at most 20.
 6. Write the model answer: a natural spoken answer at level 11–12 that keeps the speaker's ideas and fits the time limit (about 130–150 words per minute of speaking time).
 
 # Overall picture of each level

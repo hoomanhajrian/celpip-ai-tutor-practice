@@ -48,7 +48,8 @@ def progress():
 
 
 @router.get("/mistakes")
-def mistakes(category: str | None = None, resolved: int = 0, section: str | None = None, limit: int = 200):
+def mistakes(category: str | None = None, resolved: int = 0, section: str | None = None, impact: str | None = None,
+             limit: int = 200):
     sql = "SELECT m.*, a.kind FROM mistakes m LEFT JOIN attempts a ON a.id=m.attempt_id WHERE m.resolved=? "
     params: list = [1 if resolved else 0]
     if category:
@@ -57,7 +58,11 @@ def mistakes(category: str | None = None, resolved: int = 0, section: str | None
     if section:
         sql += "AND m.section=? "
         params.append(section)
-    sql += "ORDER BY m.id DESC LIMIT ?"
+    if impact in ("high", "medium", "low"):
+        sql += "AND m.impact=? "
+        params.append(impact)
+    # The ones that would raise the score most come first (older, unrated ones last), newest first within each.
+    sql += "ORDER BY CASE m.impact WHEN 'high' THEN 0 WHEN 'medium' THEN 1 WHEN 'low' THEN 2 ELSE 3 END, m.id DESC LIMIT ?"
     params.append(max(1, min(1000, limit)))
     return db.query(sql, tuple(params))
 

@@ -35,6 +35,11 @@ class Mistake(BaseModel):
     category: MistakeCategory
     fix: str = Field(description="The corrected version.")
     why: str = Field(description="A short explanation of the rule or reason.")
+    impact: Literal["high", "medium", "low"] = Field(description=(
+        "How much fixing this would raise the score. high: a rater would weigh it heavily (it blurs the meaning, "
+        "breaks the register or the task, or is an error pattern that repeats). medium: clearly noticeable, but the "
+        "meaning stays clear. low: a one-off slip (a typo, a small punctuation or article slip) that alone rarely "
+        "changes a level."))
 
 
 class WritingGrade(BaseModel):

@@ -109,6 +109,14 @@ def test_generate_runs_agy_headless_with_every_tool_denied(fake_agy):
     assert row["input_tokens"] == 12 and row["output_tokens"] == 38 and row["cache_read_tokens"] == 4
 
 
+def test_without_a_chosen_model_the_app_picks_one_so_results_can_name_it(fake_agy):
+    log, _ = fake_agy
+    config.update({"agy_model": ""})
+    _parsed, usage = claude.generate(DrillCheck, "S", "U", effort="low", purpose="t")
+    args = json.loads(log.read_text())["args"]
+    assert args[args.index("--model") + 1] == "gemini-4-neon-high" and usage["model"] == "gemini-4-neon-high"
+
+
 def test_text_answers_and_fenced_json(fake_agy):
     _, set_result = fake_agy
     set_result({**OK, "structured_output": None, "response": '```json\n{"correct": false, "feedback": "x", "better_version": "y"}\n```'})

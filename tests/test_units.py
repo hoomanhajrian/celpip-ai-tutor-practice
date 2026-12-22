@@ -85,7 +85,7 @@ def _grade(scores, reqs=("fully", "fully", "fully")):
     return WritingGrade(
         requirements_check=[RequirementCheck(requirement=f"r{i}", addressed=a, note="") for i, a in enumerate(reqs)],
         content_coherence=dim(scores[0]), vocabulary=dim(scores[1]), readability=dim(scores[2]), task_fulfillment=dim(scores[3]),
-        mistakes=[Mistake(quote="a", category="grammar", fix="b", why="c")], strengths=[], model_answer="m",
+        mistakes=[Mistake(quote="a", category="grammar", fix="b", why="c", impact="low")], strengths=[], model_answer="m",
     )
 
 

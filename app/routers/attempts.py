@@ -109,7 +109,8 @@ def list_attempts(section: str | None = None, limit: int = 100):
     if section and section not in SECTION_KINDS:
         raise HTTPException(400, "Unknown section")
     sql = (
-        "SELECT a.id, a.task_id, a.section, a.kind, a.overall, a.status, a.error, a.created_at, t.title "
+        "SELECT a.id, a.task_id, a.section, a.kind, a.overall, a.status, a.error, a.created_at, t.title, "
+        "json_extract(a.result, '$.model') AS model, json_extract(a.result, '$.provider') AS provider "
         "FROM attempts a LEFT JOIN tasks t ON t.id=a.task_id "
     )
     params: tuple = ()

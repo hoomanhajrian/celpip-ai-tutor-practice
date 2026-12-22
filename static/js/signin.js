@@ -16,12 +16,14 @@ export function signInPanel(kind, health) {
   const me = health.profile;
   let tab = null;
 
-  const moveHereButton = () => (health.computer_profile && !me.computer_login
+  const moveHereButton = () => (!me.computer_login && (health.computer_profile || health.computer_login_free)
     ? h('button', { class: 'ghost small', onclick: moveHere }, 'This is me: use this computer\'s sign-ins here') : null);
 
   async function moveHere() {
     const ok = await confirmDialog(`Use this computer's sign-ins in ${me.name}?`,
-      `${health.computer_profile} uses this computer's Claude and Google sign-ins now. Only do this if they're yours: ${me.name} then uses them, and ${health.computer_profile} needs its own sign-in.`,
+      health.computer_profile
+        ? `${health.computer_profile} uses this computer's Claude and Google sign-ins now. Only do this if they're yours: ${me.name} then uses them, and ${health.computer_profile} needs its own sign-in.`
+        : `No profile uses this computer's Claude and Google sign-ins (the ones set up with claude and agy in a terminal). Only use them in ${me.name} if they're yours.`,
       [{ label: 'Cancel', value: false }, { label: 'Use them here', value: true, class: 'primary' }]);
     if (!ok) return;
     try {

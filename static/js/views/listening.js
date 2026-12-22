@@ -3,6 +3,7 @@ import { h, toast } from '../dom.js';
 import { nextPart, partOfRun } from '../testrun.js';
 import { timedControls } from '../timercontrols.js';
 import { objectiveSummary, questionCard } from './reading.js';
+import { applyOutput, audioSettings } from '../audio.js';
 
 function audioUrl(rel) {
   return `/media/audio/${rel.split('/').map(encodeURIComponent).join('/')}`;
@@ -21,6 +22,7 @@ function speakWithBrowser(lines, speakers, onProgress) {
       const u = new SpeechSynthesisUtterance(ln.text);
       if (voices.length) u.voice = voices[Math.max(0, ids.indexOf(ln.speaker)) % voices.length];
       u.rate = 0.98;
+      u.volume = Math.max(0, Math.min(1, Number(audioSettings().volume)));
       u.onend = () => { i += 1; onProgress(i / lines.length); setTimeout(next, 350); };
       u.onerror = () => { i += 1; next(); };
       speechSynthesis.speak(u);
@@ -60,7 +62,7 @@ export async function listeningExam(root, ctx, task, spec) {
       h('small', { class: 'muted' }, 'The audio cannot be paused or replayed.')));
     const done = () => questions(i);
     if (p.audio?.[seg.id]) {
-      audio = new Audio(audioUrl(p.audio[seg.id]));
+      audio = applyOutput(new Audio(audioUrl(p.audio[seg.id])));
       audio.addEventListener('timeupdate', () => { if (audio.duration) fill.style.width = `${(audio.currentTime / audio.duration) * 100}%`; });
       audio.addEventListener('ended', done, { once: true });
       audio.addEventListener('error', () => { toast('Audio file missing; using the browser voice.', 'error'); speakWithBrowser(seg.lines, p.speakers, (f) => { fill.style.width = `${f * 100}%`; }).then(done); }, { once: true });
@@ -125,7 +127,7 @@ export async function listeningResult(root, ctx, attempt, spec) {
     p.segments.map((seg) => h('div', { class: 'split' },
       h('div', { class: 'card stack' },
         h('h3', {}, seg.label),
-        p.audio?.[seg.id] ? h('audio', { controls: true, src: audioUrl(p.audio[seg.id]) }) : null,
+        p.audio?.[seg.id] ? applyOutput(h('audio', { controls: true, src: audioUrl(p.audio[seg.id]) })) : null,
         h('details', {}, h('summary', {}, 'Show transcript'),
           seg.lines.map((ln) => h('p', {}, h('strong', {}, `${names[ln.speaker] || ln.speaker}: `), ln.text)))),
       h('div', { class: 'stack' }, p.questions.filter((q) => q.passage_id === seg.id)

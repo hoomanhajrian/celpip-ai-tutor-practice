@@ -62,6 +62,9 @@ def create_placeholder(kind: str) -> int:
 
 
 def _save(task_id: int, title: str, payload: dict) -> None:
+    used = claude.last_usage.get()
+    if used and "generated_by" not in payload:
+        payload = {**payload, "generated_by": {"model": used["model"], "provider": used["provider"]}}
     db.execute(
         "UPDATE tasks SET title=?, payload=?, status='ready', error=NULL WHERE id=?",
         (title, db.dumps(payload), task_id),

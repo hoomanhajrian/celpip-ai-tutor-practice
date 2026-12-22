@@ -31,9 +31,9 @@ def model_downloaded(name: str | None = None) -> bool:
     return d.exists() and any(name.replace(".", "-") in p.name or name in p.name for p in d.iterdir())
 
 
-def get_model():
+def get_model(name: str | None = None):
     global _model, _model_name
-    name = config.get("whisper_model")
+    name = name or config.get("whisper_model")
     with _lock:
         if _model is None or _model_name != name:
             from faster_whisper import WhisperModel  # heavy import, keep lazy

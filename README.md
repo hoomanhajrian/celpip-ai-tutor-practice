@@ -1,19 +1,21 @@
-# CELPIP Claude Tutor Practice
+# CELPIP AI Tutor Practice
 
-`celpip-claude-tutor-practice`
+`celpip-ai-tutor-practice` (formerly `celpip-claude-tutor-practice`)
 
-A local practice app for all four sections of CELPIP-General, powered by Claude and built around a target of level 9 or higher (CLB 9+).
+A local practice app for all four sections of CELPIP-General, powered by Claude or Gemini and built around a target of level 9 or higher (CLB 9+).
 
 - **Writing**: Task 1 (email, 27 min) and Task 2 (survey, 26 min). Live countdown, word count, spell-check off (as on the real test), drafts saved automatically.
-- **Speaking**: all 8 tasks plus the practice task, with the official preparation and speaking times. Recording starts automatically after the beep and stops when time runs out. Task 5 includes the choose-then-persuade steps. Tasks 3, 4 and 8 come with a picture that Claude draws.
+- **Speaking**: all 8 tasks plus the practice task, with the official preparation and speaking times. Recording starts automatically after the beep and stops when time runs out. Task 5 includes the choose-then-persuade steps. Tasks 3, 4 and 8 come with a picture that the AI draws.
 - **Reading**: Parts 1–4 with the official question counts and timers, inline drop-down blanks, and the Part 2 diagram drawn as a table.
 - **Listening**: Parts 1–6. The audio is spoken by local Kokoro voices (a different voice for each speaker) and plays once only. Questions are timed.
 - **New tasks on demand**: each section page has a **Generate new … task** button, and the Plan page has one for each of the four sections. Claude writes a new task of the type you've practised least, then opens it. To pick the task type yourself, use the cards on the section page.
+- **Audio settings**: choose your microphone and speakers, set the volume, and test your microphone with a level meter and playback (**Settings → Audio**).
 - **Timers**: every timed page has **Start**, **Pause** and **Reset**. While a timer is paused, the task is hidden, so pausing can't buy extra time. In Speaking, Pause also pauses the recording, and Reset deletes it and starts over.
 - **Study plan**: give your test date and how many full practice tests you want a week, and the app schedules full tests until then. Each test has all 20 scored parts in official order (about 3 hours), runs part after part like the real test, and gives you a level for each section at the end. See [The study plan](#the-study-plan).
 - **Guide**: sample answers at levels 5, 7, 9 and 11 for every Writing and Speaking task, with dimension scores, why each sample earns its level and how to reach the next one. Each task also has a template: the structure, a fill-in skeleton and a table showing the same sentence at levels 7, 9 and 11. Reading and Listening get score tables and strategies.
 - **Profiles**: several people can practise on one computer. The first page asks who's practising, and each profile has its own progress, study plan, settings and Claude account. Add, edit or delete profiles at any time from the profile menu at the top right. See [Profiles](#profiles-more-than-one-person-on-one-computer).
 - **Claude or Gemini**: grading and task generation run on Claude (Claude Code on your subscription, or the Claude API) or on Gemini through Google's Antigravity CLI with your Google account. Pick the backend and model in Settings. See [Connect Claude](#connect-claude).
+- **Know who graded it, and what to fix first**: every result says which model graded it and through which backend (for example *Claude Sonnet 5.5 through Claude Code*). Mistakes are rated by how much fixing them would raise your score: big effect, some effect, or minor. The big ones come first on each result and in the Mistake bank.
 - **Progress**: a dashboard of your level against the target, with trend charts and your weakest dimensions. A **Mistake bank** with rewrite drills and a **History** of every attempt.
 
 **This is a community project, and contributions are welcome**, whether or not you code. See [Contributing](#contributing).
@@ -61,11 +63,12 @@ If you try it on macOS or Windows, please tell us how it went (see [Contributing
 - **A 64-bit computer with 4 GB of memory** (8 GB recommended). Speech recognition and the Listening voices run on the processor; no graphics card is needed.
 - **About 1.5 GB of free disk space**: about 600 MB for the Python packages and 580 MB for the speech models.
 - **A current browser**: Chrome, Edge, Firefox or Safari from 2024 or later, and a **microphone** for Speaking.
-- **A Claude account of your own**, one of:
+- **An AI account of your own**, one of:
   - a Claude Pro or Max plan, with Claude Code 2.1.280 or newer (personal use);
+  - a Google account, with Google's Antigravity CLI (`agy`), for Gemini;
   - a Claude Console account with API credits, signed in with the `ant` CLI or using an API key.
 
-  See [Connect Claude](#connect-claude).
+  `./install.sh` can install Claude Code or `agy` for you. See [Connect Claude](#connect-claude).
 - **An internet connection** to install the app, download the speech models once, and talk to Claude. Everything else runs offline.
 - `git`, to clone the repository (or download it as a ZIP).
 
@@ -74,40 +77,68 @@ If you try it on macOS or Windows, please tell us how it went (see [Contributing
 ### Linux and macOS
 
 ```bash
-git clone https://github.com/hoomanhajrian/celpip-claude-tutor-practice.git  # or download the ZIP and unpack it
-cd celpip-claude-tutor-practice
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python scripts/download_models.py   # one time: Whisper (~460 MB) + Kokoro (~115 MB)
-./run.sh
+git clone https://github.com/hoomanhajrian/celpip-ai-tutor-practice.git  # or download the ZIP and unpack it
+cd celpip-ai-tutor-practice
+./install.sh
 ```
 
-Open **http://127.0.0.1:8000** in your browser. To stop the app, press `Ctrl+C` or close the terminal window.
+`./install.sh` is a guided setup. It checks each requirement and asks before it installs anything:
 
-`./run.sh` creates the virtual environment, installs the dependencies and creates `.env` if they're missing, so after cloning you can also run it directly. Download the models before you start Speaking or Listening.
+1. **Python 3.11 or newer.** If it's missing, it offers to install it with your package manager: `apt`, `dnf`, `pacman` or Homebrew. On Ubuntu and Debian it also installs `python3-venv`.
+2. **The app's Python packages**, in a private folder (`.venv`), plus your settings file (`.env`).
+3. **The speech models** (about 580 MB, once): Whisper for Speaking, Kokoro voices for Listening.
+4. **Your AI account.** It finds Claude Code or Google's Antigravity CLI if they're already installed and signed in. Otherwise you choose one:
+   - Claude Code (a Claude Pro or Max plan), installed with the official `curl -fsSL https://claude.ai/install.sh | bash`;
+   - Gemini through Google Antigravity (a Google account);
+   - the Claude API.
 
-**Desktop icon (Linux with GNOME):** run `scripts/install_launcher.sh` once. It puts a **CELPIP Claude Tutor Practice** icon on your Desktop and in the app grid. Double-click it to start the app; your browser opens by itself. The app runs in the terminal window that opens, and closing that window stops it. Run the script again if you move the project folder.
+   It then opens the sign-in in your browser. The app also has **Sign in** buttons, so you can skip this step.
+5. **A shortcut:** a desktop icon and an app-grid entry on Linux, or a Desktop shortcut on macOS.
+
+Then it starts the app and your browser opens. Run `./install.sh` again any time; it only does what's missing. `./install.sh --yes` accepts every recommended answer.
+
+Next time, double-click the shortcut or run `./run.sh`. The app runs in that terminal window; close it (or press `Ctrl+C`) to stop the app. The first `./run.sh` after cloning runs the setup by itself.
 
 ### Windows (not tested yet)
 
 In PowerShell:
 
 ```powershell
-git clone https://github.com/hoomanhajrian/celpip-claude-tutor-practice.git
-cd celpip-claude-tutor-practice
-py -m venv .venv
-.venv\Scripts\python -m pip install -r requirements.txt
-.venv\Scripts\python scripts\download_models.py
+git clone https://github.com/hoomanhajrian/celpip-ai-tutor-practice.git
+cd celpip-ai-tutor-practice
 .\run.bat
 ```
 
-Next time, double-click `run.bat`. Your browser opens after a few seconds. Keep the window open while you practise, and close it to stop the app.
+The first start runs the same guided setup (`install.ps1`):
+- it offers to install Python with `winget` if it's missing;
+- it installs the packages and downloads the speech models;
+- it can install and sign in to Claude Code (`irm https://claude.ai/install.ps1 | iex`);
+- it adds a Desktop shortcut.
 
-### Then connect Claude
+Next time, double-click `run.bat` or the shortcut. Your browser opens after a few seconds. Keep the window open while you practise, and close it to stop the app.
 
-Connect your own Claude account once ([Connect Claude](#connect-claude)). **Settings → Test connection** checks it for free.
+### Manual install
+
+If you'd rather do each step yourself:
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python scripts/download_models.py   # one time: Whisper (~460 MB) + Kokoro (~115 MB)
+CELPIP_SKIP_SETUP=1 ./run.sh
+```
+
+On Linux with GNOME, `scripts/install_launcher.sh` adds the desktop icon.
+
+### In the app
 
 Use the app at `http://127.0.0.1:8000`. Browsers only allow the microphone on your own computer's address or over HTTPS, so the Speaking tasks work there.
+
+If something is still missing, the app says so and offers a button:
+- **Download the speech models** on the dashboard and the Speaking and Listening pages;
+- **Sign in with Claude** or **Sign in with Google** in **Settings → Status** and in the warning on each section page.
+
+**Settings → Test connection** checks the AI connection without using your allowance. See [Connect Claude](#connect-claude) for the options.
 
 ### Updating
 
@@ -176,7 +207,7 @@ The app can also use Gemini through Google's official Antigravity CLI (`agy`), s
 Before you choose it:
 - **Google may use what you send.** Under Google's [Antigravity terms](https://antigravity.google/terms/), Google uses prompts and answers (your essays and speech transcripts) to improve its products and models, and people at Google may review them, unless you turn that off with the Enable Telemetry setting in Antigravity.
 - **Each person uses their own Google account.** Google's terms allow running the CLI in headless mode from another program, but not sharing one person's plan between several people. The profile that uses this computer's own sign-ins uses the normal `agy` login. Every other profile signs in with its own Google account: press **Sign in with Google** in **Settings → Status**. The login is kept in the profile's own folder (`data/profiles/<id>/antigravity/`) instead of the system keyring. (**Settings → Status** also shows a terminal command that does the same.) Two profiles on the same Google account are refused. Separate logins work on Linux; on macOS and Windows `agy` always uses the system keychain, so there only the computer's own profile can choose Gemini.
-- **Locked down.** Every call denies all of the CLI's tools (shell commands, file reads and writes, web, MCP), runs from an empty folder (`~/.cache/celpip-claude-tutor-practice/antigravity`) and drops `GEMINI_API_KEY` and Google Cloud settings from its environment, so it always runs on your Google plan. Afterwards the app deletes the call's conversation from `agy`'s local history (`agy conversations clean`), so your essays don't pile up there.
+- **Locked down.** Every call denies all of the CLI's tools (shell commands, file reads and writes, web, MCP), runs from an empty folder (`~/.cache/celpip-ai-tutor-practice/antigravity`) and drops `GEMINI_API_KEY` and Google Cloud settings from its environment, so it always runs on your Google plan. Afterwards the app deletes the call's conversation from `agy`'s local history (`agy conversations clean`), so your essays don't pile up there.
 - **Usage limits:** calls count against your plan's Antigravity quota, which refreshes weekly (free) or every few hours (Pro and Ultra). When it runs out, the app says so; background preparation waits and tries again later.
 - **CLI path:** if `agy` isn't on your PATH or in `~/.local/bin`, set `CELPIP_AGY_CLI=/path/to/agy` in `.env`.
 
@@ -261,6 +292,7 @@ Settings shows your actual token usage and estimated spend. You can switch to a 
 ```
 app/main.py               FastAPI app (binds 127.0.0.1); picks the profile for each request
 app/services/signin.py    "Sign in with Claude / Google": runs the CLI's own browser sign-in for a profile
+app/services/models_setup.py  downloads the speech models (from the app or scripts/download_models.py)
 app/profiles.py           profiles: one data folder and one Claude sign-in per person
 app/security.py           keeps the app private: this computer only, no other websites
 app/specs.py              official structure, timings and limits
@@ -277,6 +309,7 @@ app/services/plan.py      study plan (full tests to your test date) + background
 app/content/              Guide: level samples and templates
 static/                   front end (plain JS modules, no build step, no CDN)
 scripts/                  download_models.py, calibrate.py, install_launcher.sh (Linux desktop icon)
+install.sh, install.ps1   guided setup (Linux/macOS, Windows): checks and installs what the app needs
 run.sh, run.bat           start the app (Linux/macOS, Windows); launch.sh is the desktop icon's starter
 tests/                    pytest suite (Claude is mocked; no API cost)
 ```

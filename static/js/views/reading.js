@@ -2,6 +2,7 @@ import { api } from '../api.js';
 import { confirmDialog, h, levelClass, toast } from '../dom.js';
 import { nextPart, partOfRun } from '../testrun.js';
 import { timedControls } from '../timercontrols.js';
+import { scoredNote } from '../grader.js';
 
 // Render passage text, turning [[qN]] markers into dropdowns bound to answers[qN].
 export function renderPassage(passage, questionsById, answers, { review = null, onChange = null } = {}) {
@@ -134,7 +135,8 @@ export function objectiveSummary(attempt, spec, sectionLabel) {
     h('small', { class: 'muted' },
       `Scaled to the full 38-question test: ${r.raw38}/38${mins}. Level conversion is an approximation, not an official score.`),
     attempt.task?.payload?.quality?.dropped_questions?.length
-      ? h('small', { class: 'muted' }, `${attempt.task.payload.quality.dropped_questions.length} generated question(s) were removed by the answer-key checks.`) : null);
+      ? h('small', { class: 'muted' }, `${attempt.task.payload.quality.dropped_questions.length} generated question(s) were removed by the answer-key checks.`) : null,
+    scoredNote(attempt));
 }
 
 export async function readingResult(root, ctx, attempt, spec) {

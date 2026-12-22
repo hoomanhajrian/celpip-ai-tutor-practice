@@ -5,7 +5,7 @@ from pydantic import BaseModel
 
 from .. import config, db, profiles
 from ..llm import antigravity, auth, claude, claude_code
-from ..services import jobs, signin, speech, tts
+from ..services import jobs, models_setup, signin, speech, tts
 from ..specs import SECTION_KINDS, public_specs, section_of
 
 router = APIRouter(prefix="/api")
@@ -14,7 +14,7 @@ router = APIRouter(prefix="/api")
 @router.get("/ping")
 def ping():
     """Is the app running? Needs no profile: the desktop launcher calls it before anyone has chosen one."""
-    return {"app": "celpip-claude-tutor-practice", "ok": True}
+    return {"app": "celpip-ai-tutor-practice", "ok": True}
 
 
 @router.get("/health")
@@ -27,8 +27,10 @@ def health():
     owner = next((p for p in profiles.all_profiles() if p.get("computer_login")), None)
     return {
         "profile": {"id": profile.get("id"), "name": profile.get("name"), "computer_login": bool(profile.get("computer_login"))},
-        # The profile that uses this computer's own sign-ins, if it isn't this one (to offer moving them here).
+        # The profile that uses this computer's own sign-ins, if it isn't this one (to offer moving them here),
+        # or that no profile uses them (that profile was deleted).
         "computer_profile": owner["name"] if owner and owner["id"] != profile.get("id") else None,
+        "computer_login_free": owner is None,
         "claude_backend": backend,
         # Which API credential would be used. Never includes the key or token itself.
         "claude_auth": claude_auth,
@@ -44,6 +46,12 @@ def health():
         "whisper_ready": speech.model_downloaded(),
         "kokoro_ready": tts.available(),
     }
+
+
+@router.post("/setup/models")
+def download_models():
+    """Download the speech models (Whisper and Kokoro, about 580 MB) in the background."""
+    return {"job_id": jobs.start("download-models", models_setup.run_job)}
 
 
 def _signin(fn, kind: str):

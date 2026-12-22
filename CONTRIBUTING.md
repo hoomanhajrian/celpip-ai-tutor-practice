@@ -23,7 +23,7 @@ Before you start something big, open an issue to discuss it, so nobody does the 
 
 ```bash
 git clone <your fork>
-cd celpip-claude-tutor-practice
+cd celpip-ai-tutor-practice
 ./run.sh                                       # creates .venv, installs, starts on http://127.0.0.1:8000
 .venv/bin/python scripts/download_models.py    # optional: Whisper + Kokoro, needed for Speaking and Listening audio
 ```

@@ -1,6 +1,7 @@
 import { api, specs } from '../api.js';
 import { h, toast } from '../dom.js';
 import { needsSignIn, signInPanel } from '../signin.js';
+import { audioCard } from './audiosettings.js';
 
 const WHISPER_MODELS = [
   ['base.en', 'base.en — fastest, less accurate'],
@@ -145,7 +146,7 @@ export async function settingsView(root) {
   const number = (key, attrs) => h('input', { type: 'number', value: settings[key], ...attrs, onchange: (e) => { form[key] = Number(e.target.value); } });
 
   const modelSel = select('claude_model', [[settings.claude_model, settings.claude_model]]);
-  const agyModelSel = select('agy_model', [['', 'Your account\'s default model'], ...(settings.agy_model ? [[settings.agy_model, settings.agy_model]] : [])]);
+  const agyModelSel = select('agy_model', [['', 'Automatic: the first High model your plan offers'], ...(settings.agy_model ? [[settings.agy_model, settings.agy_model]] : [])]);
   const backendSel = select('claude_backend', BACKENDS);
   if (!health.antigravity_allowed) {
     const opt = backendSel.querySelector('option[value=antigravity]');
@@ -157,7 +158,7 @@ export async function settingsView(root) {
     if (backend === 'antigravity') {
       const current = form.agy_model ?? settings.agy_model;
       const ids = Array.from(new Set([...(current ? [current] : []), ...models]));
-      agyModelSel.replaceChildren(h('option', { value: '' }, 'Your account\'s default model'),
+      agyModelSel.replaceChildren(h('option', { value: '' }, 'Automatic: the first High model your plan offers'),
         ...ids.map((m) => h('option', { value: m }, names?.[m] ? `${names[m]} · ${m}` : m)));
       agyModelSel.value = current;
       return;
@@ -235,6 +236,7 @@ export async function settingsView(root) {
         field('Listening voices', select('tts_engine', [['kokoro', 'Kokoro (local, natural)'], ['browser', 'Browser voice']])),
         field('Voice speed', number('tts_speed', { min: 0.7, max: 1.3, step: 0.05 })))),
     h('div', { class: 'row' }, h('button', { class: 'primary', onclick: save }, 'Save settings')),
+    audioCard(),
     h('div', { class: 'card stack' },
       h('h2', {}, 'AI usage & cost'),
       h('table', { class: 'list' },
@@ -244,6 +246,11 @@ export async function settingsView(root) {
       usage.all_time.subscription_calls ? h('small', { class: 'muted' }, `${usage.all_time.subscription_calls} of these calls ran on a subscription (Claude Code or Antigravity): no per-call cost, but they count against that plan's usage limits.`) : null,
       h('small', { class: 'muted' }, 'API costs are estimated from list prices; your Anthropic Console shows the exact bill.')),
     await calibrationCard(s)));
+  const scrollTo = sessionStorage.getItem('celpip-scroll');
+  if (scrollTo) {
+    sessionStorage.removeItem('celpip-scroll');
+    setTimeout(() => document.getElementById(scrollTo)?.scrollIntoView({ block: 'start' }), 50);
+  }
 }
 
 async function calibrationCard(s) {

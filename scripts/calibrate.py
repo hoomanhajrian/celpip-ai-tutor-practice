@@ -46,7 +46,7 @@ def main() -> None:
                 for o in others)
         label = "Response" if writing else "Transcript"
         user = f"# Task\n{s['prompt']}\n\n# {label}\n<response>\n{s['response']}\n</response>"
-        grades = grading._grade_passes(WritingGrade if writing else SpeakingGrade, system, user, "calibrate")
+        grades, _usages = grading._grade_passes(WritingGrade if writing else SpeakingGrade, system, user, "calibrate")
         agg = grading.aggregate(grades, dims)
         level, _ = scoring.overall_level(agg["medians"])
         official = s["official"]

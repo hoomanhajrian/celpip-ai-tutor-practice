@@ -1,5 +1,7 @@
 import { api, pollJob } from '../api.js';
 import { bar, fmtDate, h, levelClass, overlay, toast } from '../dom.js';
+import { gradedBy, graderNote, IMPACT, impactBadge, impactOf } from '../grader.js';
+import { applyOutput } from '../audio.js';
 import { speakingPicture } from './speaking.js';
 import { writingPromptCard } from './writing.js';
 
@@ -26,7 +28,7 @@ function highlighted(text, mistakes) {
   for (const hit of hits) {
     if (hit.start < pos) continue;
     out.push(text.slice(pos, hit.start));
-    out.push(h('mark', { class: 'mistake', title: `${categoryLabel(hit.m.category)}: ${hit.m.fix} — ${hit.m.why}` }, text.slice(hit.start, hit.end)));
+    out.push(h('mark', { class: `mistake impact-${hit.m.impact || 'none'}`, title: `${impactOf(hit.m).label} · ${categoryLabel(hit.m.category)}: ${hit.m.fix} — ${hit.m.why}` }, text.slice(hit.start, hit.end)));
     pos = hit.end;
   }
   out.push(text.slice(pos));
@@ -103,7 +105,7 @@ export async function gradedResult(root, ctx, attempt, spec) {
       h('div', {},
         h('span', { class: 'badge brand' }, spec?.name || attempt.kind),
         h('h1', {}, task?.title || 'Result'),
-        h('small', { class: 'muted' }, `${fmtDate(attempt.created_at)} · graded by ${r.model}${r.passes > 1 ? ` · median of ${r.passes} passes` : ''}`)),
+        h('small', { class: 'muted' }, `${fmtDate(attempt.created_at)} · graded by ${gradedBy(r)}${r.passes > 1 ? ` · median of ${r.passes} passes` : ''}`)),
       h('div', { style: { textAlign: 'right' } },
         h('div', { class: 'level' }, r.overall, h('small', {}, ' / 12')),
         h('span', { class: `badge ${levelClass(r.overall)}` }, r.clb),
@@ -125,17 +127,12 @@ export async function gradedResult(root, ctx, attempt, spec) {
 
   const responseCard = h('div', { class: 'card stack' },
     h('h3', {}, isSpeaking ? 'Your answer (transcript)' : 'Your answer'),
-    isSpeaking && attempt.audio_path ? h('audio', { controls: true, src: `/media/${attempt.audio_path.split('/').map(encodeURIComponent).join('/')}` }) : null,
+    isSpeaking && attempt.audio_path ? applyOutput(h('audio', { controls: true, src: `/media/${attempt.audio_path.split('/').map(encodeURIComponent).join('/')}` })) : null,
     highlighted(isSpeaking ? (attempt.transcript || '(no speech detected)') : attempt.response, r.mistakes),
     h('small', { class: 'muted' }, 'Hover over highlighted text to see the correction.'));
 
   const mistakes = h('div', { class: 'card stack' }, h('h3', {}, `Mistakes (${r.mistakes.length})`),
-    r.mistakes.length ? h('table', { class: 'list' },
-      h('thead', {}, h('tr', {}, h('th', {}, 'Type'), h('th', {}, 'You wrote'), h('th', {}, 'Better'), h('th', {}, 'Why'))),
-      h('tbody', {}, r.mistakes.map((m) => h('tr', {},
-        h('td', {}, h('span', { class: 'badge' }, categoryLabel(m.category))),
-        h('td', { class: 'wrongtxt' }, m.quote), h('td', { class: 'fix' }, m.fix), h('td', {}, m.why))))) :
-      h('p', { class: 'muted' }, 'No language errors found.'),
+    r.mistakes.length ? [mistakeSummary(r.mistakes), mistakeTable(r.mistakes)] : h('p', { class: 'muted' }, 'No language errors found.'),
     h('a', { href: '#/mistakes' }, 'Practise these in the Mistake bank →'));
 
   const model = h('div', { class: 'card stack' }, h('h3', {}, 'Model answer (level 11–12, your ideas)'),
@@ -151,5 +148,28 @@ export async function gradedResult(root, ctx, attempt, spec) {
     h('div', { class: 'dims' }, r.dimensions.map((d) => dimensionCard(d, r.passes))),
     isSpeaking ? metricsCard(f) : null,
     isSpeaking ? h('small', { class: 'muted' }, `Listenability basis: ${r.listenability_basis}.`) : null,
-    requirements, responseCard, mistakes, model, prompt));
+    requirements, responseCard, mistakes, model, prompt,
+    graderNote(r, attempt)));
+}
+
+// "2 with a big effect, 4 with some effect, 3 minor": where to start.
+function mistakeSummary(list) {
+  const n = (k) => list.filter((m) => (m.impact || null) === k).length;
+  const parts = [[n('high'), 'with a big effect on your score'], [n('medium'), 'with some effect'], [n('low'), 'minor']]
+    .filter(([c]) => c).map(([c, t]) => `${c} ${t}`);
+  if (!parts.length) return null;
+  return h('p', { class: 'muted' }, `${parts.join(', ')}. ${n('high') ? 'Fix the big ones first: they raise your level the most.' : ''}`);
+}
+
+// Grouped by impact (biggest first), as the grader rated them.
+function mistakeTable(list) {
+  const groups = ['high', 'medium', 'low', null].map((k) => [k, list.filter((m) => (m.impact || null) === k)]).filter(([, ms]) => ms.length);
+  return h('table', { class: 'list mistakes-table' },
+    h('thead', {}, h('tr', {}, h('th', {}, 'Effect'), h('th', {}, 'Type'), h('th', {}, 'You wrote'), h('th', {}, 'Better'), h('th', {}, 'Why'))),
+    groups.map(([k, ms]) => h('tbody', {},
+      h('tr', { class: 'group-row' }, h('th', { colspan: '5' }, `${IMPACT[k].group} (${ms.length})`)),
+      ms.map((m) => h('tr', {},
+        h('td', {}, impactBadge(m)),
+        h('td', {}, h('span', { class: 'badge' }, categoryLabel(m.category))),
+        h('td', { class: 'wrongtxt' }, m.quote), h('td', { class: 'fix' }, m.fix), h('td', {}, m.why))))));
 }
