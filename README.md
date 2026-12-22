@@ -4,7 +4,7 @@
 
 A local practice app for all four sections of CELPIP-General, powered by Claude or Gemini and built around the level you're aiming for: from CLB 4 to 12, chosen when you set up your study plan.
 
-- **Writing**: Task 1 (email, 27 min) and Task 2 (survey, 26 min). Live countdown, word count, spell-check off (as on the real test), drafts saved automatically.
+- **Writing**: Task 1 (email, 27 min) and Task 2 (survey, 26 min). Live countdown, word count and drafts saved automatically. The spell checker works like the real test's: misspelled words get a red underline and clicking one shows up to four spellings, but nothing is corrected automatically and grammar, punctuation and capitals aren't checked. American, Canadian and British spellings are all accepted.
 - **Speaking**: all 8 tasks plus the practice task, with the official preparation and speaking times. Recording starts automatically after the beep and stops when time runs out. Task 5 includes the choose-then-persuade steps. Tasks 3, 4 and 8 come with a picture: with Gemini, a photo-style picture that Gemini makes; with Claude, the scene described in words.
 - **Reading**: Parts 1–4 with the official question counts and timers, inline drop-down blanks, and the Part 2 diagram drawn as a table.
 - **Listening**: Parts 1–6. The audio is spoken by local Kokoro voices (a different voice for each speaker) and plays once only. Questions are timed.
@@ -27,6 +27,7 @@ A local practice app for all four sections of CELPIP-General, powered by Claude 
 | Web app, database (SQLite), timers, recording | Your computer |
 | Speech-to-text for Speaking (faster-whisper `small.en`) | Your computer (CPU) |
 | Listening voices (Kokoro) | Your computer (CPU) |
+| Writing spell checker (SCOWL word list) | Your computer |
 | Task generation and grading | Claude (`claude-opus-5-5` by default), through Claude Code on your subscription or the Claude API; or Gemini, through the Antigravity CLI on your Google account |
 
 Your recordings and answers stay in `data/`. Only text (task prompts, your written answers, your speech **transcripts**) is sent to Claude, or to Google if you choose Gemini. Audio never leaves your machine.
@@ -311,10 +312,12 @@ app/services/grading.py   grading pipeline (facts → passes → median → caps
 app/services/generation.py task and test generation + answer-key checks
 app/services/speech.py    local Whisper transcription + fluency metrics
 app/services/tts.py       local Kokoro voices for Listening
+app/services/spelling.py  Writing spell checker, as strong as the real test's (word list in app/content/spelling/)
 app/services/plan.py      study plan (full tests to your test date) + background practice-bank filler
 app/content/              Guide: level samples and templates
 static/                   front end (plain JS modules, no build step, no CDN)
-scripts/                  download_models.py, calibrate.py, install_launcher.sh (Linux desktop icon)
+scripts/                  download_models.py, calibrate.py, install_launcher.sh (Linux desktop icon),
+                          build_spelling_words.py (rebuilds the spell checker's word list)
 install.sh, install.ps1   guided setup (Linux/macOS, Windows): checks and installs what the app needs
 run.sh, run.bat           start the app (Linux/macOS, Windows); launch.sh is the desktop icon's starter
 tests/                    pytest suite (Claude is mocked; no API cost)
@@ -339,5 +342,7 @@ Found a security problem? Please report it privately through the repository's **
 [MIT](LICENSE). You're free to use, change and share this app, including your changes.
 
 The Whisper and Kokoro models that `scripts/download_models.py` fetches have their own licences and aren't part of this repository.
+
+The spell checker's word list (`app/content/spelling/`) comes from [SCOWL](https://wordlist.aspell.net) by Kevin Atkinson and others, under its own permissive licence: see [app/content/spelling/COPYRIGHT](app/content/spelling/COPYRIGHT).
 
 CELPIP is a trademark of Paragon Testing Enterprises, and Claude is a trademark of Anthropic. This is an independent practice tool that uses Claude; it is not affiliated with or endorsed by Paragon or Anthropic. Its levels are estimates, not official scores.

@@ -181,6 +181,19 @@ label.check input { margin-top: .25rem; }
 textarea.essay {
   width: 100%; min-height: 26rem; resize: vertical; font-size: 1.02rem; line-height: 1.75; padding: 1rem 1.1rem;
 }
+/* Writing spell checker (static/js/spellcheck.js): red underlines drawn on a layer behind the textarea */
+.spell-box { position: relative; border-radius: var(--radius-sm); background: var(--panel); }
+.spell-box textarea.essay { display: block; position: relative; z-index: 1; background: transparent; }
+.spell-backdrop {
+  position: absolute; inset: 0; z-index: 0; overflow: hidden; white-space: pre-wrap; overflow-wrap: break-word;
+  color: transparent; border: 1px solid transparent; border-radius: var(--radius-sm);
+}
+.spell-backdrop mark.misspelt {
+  color: transparent; background: none; text-decoration: underline wavy var(--bad); text-decoration-thickness: 1.5px;
+  text-underline-offset: .22em; text-decoration-skip-ink: none;
+}
+.menu-pop.spell-menu { right: auto; top: 0; z-index: 5; min-width: 11rem; }
+.spell-note { padding: .35rem .6rem .45rem; color: var(--muted); font-size: .9rem; }
 
 /* ---------- badges, meters ---------- */
 .badge {

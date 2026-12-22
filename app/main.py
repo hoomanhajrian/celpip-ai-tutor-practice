@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import db, profiles, security
-from .routers import attempts, core, guide, plan, progress, tasks
+from .routers import attempts, core, guide, plan, progress, spelling, tasks
 from .routers import profiles as profiles_router
 from .services import plan as plan_service
 
@@ -31,7 +31,8 @@ async def lifespan(_app):
 
 
 app = FastAPI(title="CELPIP AI Tutor Practice", lifespan=lifespan)
-for r in (profiles_router.router, core.router, tasks.router, attempts.router, progress.router, plan.router, guide.router):
+for r in (profiles_router.router, core.router, tasks.router, attempts.router, progress.router, plan.router, guide.router,
+          spelling.router):
     app.include_router(r)
 
 STATIC_DIR = db.BASE_DIR / "static"
