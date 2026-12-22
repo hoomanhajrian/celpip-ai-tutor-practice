@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
-# Start CELPIP Claude Tutor Practice at http://127.0.0.1:8000 (Linux and macOS; port: CELPIP_PORT).
+# Start CELPIP AI Tutor Practice at http://127.0.0.1:8000 (Linux and macOS; port: CELPIP_PORT).
 # It always listens on this computer only (127.0.0.1): the app has no login, so it must not be on a network.
 set -euo pipefail
 cd "$(dirname "$0")"
+
+# First run: the guided setup (it checks what's needed and asks before installing anything).
+if [ ! -f .venv/.installed-requirements ] && [ -t 0 ] && [ -z "${CELPIP_SKIP_SETUP:-}" ]; then
+  bash ./install.sh --no-start || exit 1
+fi
 
 if [ ! -x .venv/bin/python ]; then
   echo "First run: creating the virtual environment (Python 3.11 or newer is needed)…"
@@ -20,14 +25,15 @@ if ! cmp -s requirements.txt .venv/.installed-requirements; then
 fi
 
 [ -f .env ] || cp .env.example .env
-if ! command -v claude >/dev/null 2>&1 && ! command -v ant >/dev/null 2>&1 \
+if ! command -v claude >/dev/null 2>&1 && ! command -v agy >/dev/null 2>&1 && ! command -v ant >/dev/null 2>&1 \
+   && [ ! -x "$HOME/.local/bin/claude" ] && [ ! -x "$HOME/.local/bin/agy" ] \
    && ! grep -qE '^ANTHROPIC_API_KEY=.+' .env && [ -z "${ANTHROPIC_API_KEY:-}" ]; then
-  echo "Claude isn't set up yet: connect your own Claude account (README → Connect Claude)."
+  echo "No AI is set up yet: run ./install.sh, or connect one in the app (Settings)."
 fi
 if [ ! -d data/models/whisper ] || [ ! -d data/models/kokoro ]; then
-  echo "Tip: run '.venv/bin/python scripts/download_models.py' once for Speaking and Listening audio."
+  echo "The speech models aren't downloaded yet: the app shows a Download button (or run ./install.sh)."
 fi
 
 PORT="${CELPIP_PORT:-8000}"
-echo "CELPIP Claude Tutor Practice running at http://127.0.0.1:${PORT}  (only reachable from this computer; Ctrl+C to stop)"
+echo "CELPIP AI Tutor Practice running at http://127.0.0.1:${PORT}  (only reachable from this computer; Ctrl+C to stop)"
 exec .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port "$PORT"

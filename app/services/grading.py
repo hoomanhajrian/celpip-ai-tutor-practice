@@ -128,24 +128,39 @@ def aggregate(grades: list, dims: list[str]) -> dict:
     return {"medians": medians, "spread": spread, "passes": per_dim, "primary": grades[primary_idx]}
 
 
-def _grade_passes(schema, system: str, user: str, purpose: str) -> list:
+def _grade_passes(schema, system: str, user: str, purpose: str) -> tuple[list, list[dict]]:
+    """Returns the grades and, for each pass, the usage row (which model and backend answered)."""
     passes = int(config.get("precise_passes")) if config.get("precise_mode") else 1
     passes = max(1, min(5, passes))
     effort = config.get("claude_effort_grading")
 
     def one(_):
-        grade, _usage = claude.generate(schema, system, user, effort=effort, purpose=purpose)
-        return grade
+        return claude.generate(schema, system, user, effort=effort, purpose=purpose)
 
     if passes == 1:
-        return [one(0)]
-    with ThreadPoolExecutor(max_workers=passes) as pool:
-        # Each pass runs for the same profile (its settings, usage log and Claude account).
-        futures = [pool.submit(contextvars.copy_context().run, one, i) for i in range(passes)]
-        return [f.result() for f in futures]
+        results = [one(0)]
+    else:
+        with ThreadPoolExecutor(max_workers=passes) as pool:
+            # Each pass runs for the same profile (its settings, usage log and Claude account).
+            futures = [pool.submit(contextvars.copy_context().run, one, i) for i in range(passes)]
+            results = [f.result() for f in futures]
+    return [g for g, _u in results], [u or {} for _g, u in results]
 
 
-def _finalize(attempt_id: int, section: str, dims: list[str], grades: list, facts: dict, extra: dict) -> dict:
+IMPACT_ORDER = {"high": 0, "medium": 1, "low": 2}
+
+
+def grader(usages: list[dict]) -> dict:
+    """Which model(s) and backend graded: shown under every result."""
+    models = [u.get("model") for u in usages if u.get("model")]
+    provider = next((u.get("provider") for u in usages if u.get("provider")), None)
+    model = max(set(models), key=models.count) if models else config.get("claude_model")
+    return {"model": model, "models": sorted(set(models)) or [model], "provider": provider}
+
+
+def _finalize(attempt_id: int, section: str, dims: list[str], grades: list, facts: dict, extra: dict,
+              usages: list[dict] | None = None) -> dict:
+    usages = usages or [{} for _ in grades]
     agg = aggregate(grades, dims)
     primary = agg["primary"]
     requirements = [r.model_dump() for r in primary.requirements_check]
@@ -175,21 +190,23 @@ def _finalize(attempt_id: int, section: str, dims: list[str], grades: list, fact
         "caps_applied": caps,
         "passes": len(grades),
         "low_confidence": any(v > 1 for v in agg["spread"].values()),
-        "mistakes": [m.model_dump() for m in primary.mistakes],
+        # Biggest effect on the score first; the grader's own order within each group.
+        "mistakes": [m.model_dump() for m in sorted(primary.mistakes, key=lambda m: IMPACT_ORDER.get(m.impact, 3))],
         "strengths": primary.strengths,
         "model_answer": primary.model_answer,
-        "model": config.get("claude_model"),
+        **grader(usages),
         **extra,
     }
-    for i, g in enumerate(grades):
+    for i, (g, u) in enumerate(zip(grades, usages, strict=True)):
         db.execute(
             "INSERT INTO grades(attempt_id, provider, model, purpose, payload, created_at) VALUES(?,?,?,?,?,?)",
-            (attempt_id, "claude", config.get("claude_model"), f"{section}-pass{i + 1}", g.model_dump_json(), db.now()),
+            (attempt_id, u.get("provider") or "claude", u.get("model") or result["model"], f"{section}-pass{i + 1}",
+             g.model_dump_json(), db.now()),
         )
     for m in primary.mistakes:
         db.execute(
-            "INSERT INTO mistakes(attempt_id, section, category, quote, fix, why, created_at) VALUES(?,?,?,?,?,?,?)",
-            (attempt_id, section, m.category, m.quote, m.fix, m.why, db.now()),
+            "INSERT INTO mistakes(attempt_id, section, category, quote, fix, why, impact, created_at) VALUES(?,?,?,?,?,?,?,?)",
+            (attempt_id, section, m.category, m.quote, m.fix, m.why, m.impact, db.now()),
         )
     db.execute(
         "UPDATE attempts SET result=?, overall=?, status='graded', error=NULL WHERE id=?",
@@ -213,12 +230,12 @@ def grade_writing(job, attempt_id: int) -> dict:
     passes = int(config.get("precise_passes")) if config.get("precise_mode") else 1
     job.progress(0.1, f"Grading with {claude.provider_name()} ({passes} pass{'es' if passes > 1 else ''})…")
     try:
-        grades = _grade_passes(WritingGrade, system, user, "grade-writing")
+        grades, usages = _grade_passes(WritingGrade, system, user, "grade-writing")
     except Exception as e:
         db.execute("UPDATE attempts SET status='failed', error=? WHERE id=?", (str(e), attempt_id))
         raise
     job.progress(0.9, "Saving results…")
-    _finalize(attempt_id, "writing", WRITING_DIMENSIONS, grades, facts, {})
+    _finalize(attempt_id, "writing", WRITING_DIMENSIONS, grades, facts, {}, usages)
     return {"attempt_id": attempt_id}
 
 
@@ -257,13 +274,13 @@ def grade_speaking(job, attempt_id: int) -> dict:
         )
         passes = int(config.get("precise_passes")) if config.get("precise_mode") else 1
         job.progress(0.5, f"Grading with {claude.provider_name()} ({passes} pass{'es' if passes > 1 else ''})…")
-        grades = _grade_passes(SpeakingGrade, system, user, "grade-speaking")
+        grades, usages = _grade_passes(SpeakingGrade, system, user, "grade-speaking")
     except Exception as e:
         db.execute("UPDATE attempts SET status='failed', error=? WHERE id=?", (str(e), attempt_id))
         raise
     job.progress(0.95, "Saving results…")
     _finalize(
         attempt_id, "speaking", SPEAKING_DIMENSIONS, grades, facts,
-        {"listenability_basis": "transcript + timing metrics + recognizer confidence (no audio judgement)"},
+        {"listenability_basis": "transcript + timing metrics + recognizer confidence (no audio judgement)"}, usages,
     )
     return {"attempt_id": attempt_id}

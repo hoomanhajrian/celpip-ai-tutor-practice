@@ -3,6 +3,7 @@ import { h, overlay, paragraphs, toast } from '../dom.js';
 import { beep, openMic, Recorder } from '../recorder.js';
 import { nextPart, partOfRun } from '../testrun.js';
 import { timedControls } from '../timercontrols.js';
+import { applyOutput } from '../audio.js';
 
 function optionCard(opt, { selected = false, onclick = null, tag = null } = {}) {
   const el = h(onclick ? 'button' : 'div', { class: `option-card${selected ? ' selected' : ''}`, onclick, type: onclick ? 'button' : null },
@@ -76,6 +77,7 @@ export async function speakingExam(root, ctx, task, spec) {
     stage.replaceChildren(
       h('h2', {}, spec.name), h('p', { class: 'muted' }, times),
       h('p', {}, 'When you press Start, the preparation timer begins. Recording starts automatically after the beep and stops when the speaking time ends.'),
+      h('small', { class: 'muted' }, 'Wrong microphone or too quiet? Test it in ', h('a', { href: '#/settings', onclick: () => { sessionStorage.setItem('celpip-scroll', 'audio-settings'); } }, 'Settings → Audio'), '.'),
       h('div', { class: 'row', style: { justifyContent: 'center' } },
         h('button', { class: 'primary', onclick: begin }, 'Start')));
   }
@@ -159,7 +161,7 @@ export async function speakingExam(root, ctx, task, spec) {
     recorder.close();
     recorder = null;
     mic = null;
-    stage.replaceChildren(h('h2', {}, 'Recording finished'), h('audio', { controls: true, src: URL.createObjectURL(blob) }));
+    stage.replaceChildren(h('h2', {}, 'Recording finished'), applyOutput(h('audio', { controls: true, src: URL.createObjectURL(blob) })));
     if (blob.size < 2000) {
       toast('Nothing was recorded. Check your microphone, then try again.', 'error');
       window.onbeforeunload = null;

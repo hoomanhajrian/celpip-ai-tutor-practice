@@ -1,6 +1,7 @@
 import { api, pollJob, specs } from '../api.js';
 import { fmtDate, h, levelClass, overlay, toast } from '../dom.js';
 import { icon, pageHead } from '../icons.js';
+import { modelsDownload } from '../setup.js';
 import { needsSignIn, signInPanel } from '../signin.js';
 
 const INTRO = {
@@ -36,13 +37,23 @@ export async function healthWarnings(section) {
         : ['In a terminal, run ', h('code', {}, 'ant auth login'), ' and approve in the browser, then reload this page (no restart needed). ',
           mode === 'auto' ? 'An API key in .env also works.' : null]));
   }
+  if (section === 'dashboard' && (!health.whisper_ready || !health.kokoro_ready)) {
+    out.push(h('div', { class: 'card warn stack' },
+      h('div', {}, h('strong', {}, 'One more setup step: the speech models. '),
+        'Speaking needs Whisper (it turns your recording into text) and Listening needs the Kokoro voices. Both run on this computer; download them once.'),
+      modelsDownload()));
+  }
   if (section === 'speaking' && !health.whisper_ready) {
-    out.push(h('div', { class: 'card warn' }, h('strong', {}, 'Whisper model not downloaded yet. '),
-      'Run ', h('code', {}, 'python scripts/download_models.py'), ' once, or the first grading will download it (~460 MB) and take longer.'));
+    out.push(h('div', { class: 'card warn stack' },
+      h('div', {}, h('strong', {}, 'Whisper model not downloaded yet. '),
+        'It turns your recording into text on this computer. Download it now, or the first grading downloads it (~460 MB) and takes longer.'),
+      modelsDownload()));
   }
   if (section === 'listening' && !health.kokoro_ready) {
-    out.push(h('div', { class: 'card warn' }, h('strong', {}, 'Kokoro voices not downloaded. '),
-      'Listening will use your browser\'s built-in voice instead. Run ', h('code', {}, 'python scripts/download_models.py'), ' for natural local voices.'));
+    out.push(h('div', { class: 'card warn stack' },
+      h('div', {}, h('strong', {}, 'Kokoro voices not downloaded. '),
+        'Listening uses your browser\'s built-in voice until you download the natural local voices.'),
+      modelsDownload()));
   }
   return out;
 }

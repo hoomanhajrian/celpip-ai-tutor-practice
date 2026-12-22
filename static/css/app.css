@@ -465,3 +465,13 @@ input.swatch {
 }
 .swatches input.swatch:checked { box-shadow: 0 0 0 2px var(--ink); transform: scale(1.12); }
 input.swatch:focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; }
+
+/* ---------- grading details and mistake impact ---------- */
+.grader-note { font-size: .85rem; margin: .25rem 0 0; padding-top: .75rem; border-top: 1px solid var(--line); }
+.grader-note .mono { font-size: .8rem; }
+.mistakes-table .group-row th { text-align: left; padding-top: .9rem; font-size: .8rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.mistakes-table tbody:first-of-type .group-row th { padding-top: .3rem; }
+.badge.impact { white-space: nowrap; }
+mark.mistake.impact-medium { background: var(--warn-soft); border-bottom-color: var(--warn); }
+mark.mistake.impact-low { background: var(--sunken); border-bottom: 1px dashed var(--line-strong); }
+.audio-meter { margin: .2rem 0; width: 100%; }

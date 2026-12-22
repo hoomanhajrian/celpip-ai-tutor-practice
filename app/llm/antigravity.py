@@ -95,7 +95,7 @@ def work_dir(home: Path | None = None) -> Path:
     """An empty folder outside the project, so no AGENTS.md / GEMINI.md from a repository is picked up.
     One per profile login."""
     base = os.getenv("XDG_CACHE_HOME") or str(Path.home() / ".cache")
-    path = Path(base) / "celpip-claude-tutor-practice" / "antigravity" / (home.parent.name if home else "computer")
+    path = Path(base) / "celpip-ai-tutor-practice" / "antigravity" / (home.parent.name if home else "computer")
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -265,6 +265,17 @@ def models(refresh: bool = False) -> list[dict]:
     return found
 
 
+def auto_model() -> str | None:
+    """No model chosen in Settings: the first High-effort model this account offers (else its first model),
+    so every result can say exactly which model graded it. None if the list can't be read."""
+    try:
+        found = models()
+    except AntigravityError:
+        return None
+    high = [m["id"] for m in found if m["id"].endswith("-high")]
+    return (high or [m["id"] for m in found] or [None])[0]
+
+
 def _error_message(text: str, home: Path | None = None) -> str:
     lower = text.lower()
     if re.search(r"authentication required|authentication failed|not signed in|not logged in|unauthenticated|sign in again", lower):
@@ -297,6 +308,7 @@ def run(system: str, user: str, *, model: str | None, json_schema: dict | None =
     """One headless call. Returns the CLI's result envelope (with `structured_output` when a schema is given)."""
     require_ready()
     home = own_home()
+    model = model or auto_model()
     cmd = _base_cmd(home) + [
         # Print mode with the prompt on stdin: `-p` takes the prompt as its value, so it is left empty here.
         "--print=",

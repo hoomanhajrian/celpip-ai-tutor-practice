@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Double-click launcher (used by the "CELPIP Claude Tutor Practice" desktop icon).
+# Double-click launcher (used by the "CELPIP AI Tutor Practice" desktop icon).
 # Starts the app if it isn't running yet, then opens it in your browser.
 # The app runs in this terminal window: close the window to stop it.
 cd "$(dirname "$(readlink -f "$0")")"
@@ -15,7 +15,7 @@ open_url() {
 }
 
 if curl -fs -o /dev/null --max-time 2 "$URL/api/ping"; then
-  echo "CELPIP Claude Tutor Practice is already running. Opening $URL"
+  echo "CELPIP AI Tutor Practice is already running. Opening $URL"
   open_url "$URL"
   sleep 1
   exit 0
@@ -32,7 +32,7 @@ fi
   done
 ) &
 
-echo "Starting CELPIP Claude Tutor Practice… your browser will open by itself."
+echo "Starting CELPIP AI Tutor Practice… your browser will open by itself."
 echo "Keep this window open while you practise. Close it to stop the app."
 echo
 ./run.sh

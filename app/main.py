@@ -1,4 +1,4 @@
-"""CELPIP Claude Tutor Practice (celpip-claude-tutor-practice): FastAPI entry point."""
+"""CELPIP AI Tutor Practice (celpip-ai-tutor-practice): FastAPI entry point."""
 
 import logging
 import os
@@ -30,7 +30,7 @@ async def lifespan(_app):
     yield
 
 
-app = FastAPI(title="CELPIP Claude Tutor Practice", lifespan=lifespan)
+app = FastAPI(title="CELPIP AI Tutor Practice", lifespan=lifespan)
 for r in (profiles_router.router, core.router, tasks.router, attempts.router, progress.router, plan.router, guide.router):
     app.include_router(r)
 

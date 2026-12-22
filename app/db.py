@@ -92,6 +92,7 @@ CREATE TABLE IF NOT EXISTS mistakes (
     quote TEXT NOT NULL,
     fix TEXT NOT NULL,
     why TEXT NOT NULL,
+    impact TEXT,  -- how much fixing it would raise the score: high / medium / low (NULL: graded before this existed)
     resolved INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL
 );
@@ -157,6 +158,29 @@ def now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+_ADDED_COLUMNS = [("mistakes", "impact", "TEXT")]
+
+
+def _backfill_graders(c) -> None:
+    """Results graded before the app recorded which model and backend graded them only kept the model chosen in
+    Settings (wrong for Gemini). The usage log has the model and backend of every call: take them from the
+    grading calls made between the answer and the next one."""
+    rows = c.execute(
+        "SELECT id, section, created_at, result FROM attempts WHERE status='graded' AND section IN ('writing','speaking') "
+        "AND result IS NOT NULL AND json_extract(result, '$.provider') IS NULL ORDER BY id").fetchall()
+    for a in rows:
+        nxt = c.execute("SELECT created_at FROM attempts WHERE id > ? ORDER BY id LIMIT 1", (a["id"],)).fetchone()
+        used = c.execute(
+            "SELECT provider, model FROM usage WHERE purpose=? AND created_at >= ? AND created_at < ? ORDER BY id",
+            (f"grade-{a['section']}", a["created_at"], nxt["created_at"] if nxt else "9999")).fetchall()
+        if not used:
+            continue
+        result = json.loads(a["result"])
+        models = [u["model"] for u in used]
+        result.update(model=max(set(models), key=models.count), models=sorted(set(models)), provider=used[0]["provider"])
+        c.execute("UPDATE attempts SET result=? WHERE id=?", (json.dumps(result), a["id"]))
+
+
 def init_db(folder: Path | None = None) -> None:
     """Create or update a profile's database, and fail work that a restart interrupted."""
     with using(folder or home()):
@@ -164,6 +188,11 @@ def init_db(folder: Path | None = None) -> None:
             d.mkdir(parents=True, exist_ok=True)
         with connect(create=True) as c:
             c.executescript(SCHEMA)
+            # Columns added after a database was first created.
+            for table, column, decl in _ADDED_COLUMNS:
+                if column not in {r["name"] for r in c.execute(f"PRAGMA table_info({table})")}:
+                    c.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+            _backfill_graders(c)
             # Jobs that were running when the server stopped can never finish.
             c.execute("UPDATE jobs SET status='failed', error='Server restarted' WHERE status IN ('queued','running')")
             c.execute("UPDATE tasks SET status='failed', error='Server restarted' WHERE status='generating'")

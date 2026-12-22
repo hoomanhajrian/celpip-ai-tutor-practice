@@ -149,8 +149,10 @@ def _check_status(own: Path | None = None) -> tuple[dict, str | None]:
             "own_login": own is not None, "login_command": login_command(own)}
     cli = find_cli()
     if not cli:
-        info["problem"] = ("Claude Code isn't installed (no `claude` command found). Install it, "
-                           "or set CELPIP_CLAUDE_CLI in .env to its path.")
+        info["problem"] = ("Claude Code isn't installed (no `claude` command found). Install it: in a terminal, run "
+                           "`curl -fsSL https://claude.ai/install.sh | bash` (Windows PowerShell: "
+                           "`irm https://claude.ai/install.ps1 | iex`), or run ./install.sh. Then sign in here. "
+                           "If it's installed somewhere else, set CELPIP_CLAUDE_CLI in .env to its path.")
         return info, None
     info["found"] = True
     env = child_env(own)

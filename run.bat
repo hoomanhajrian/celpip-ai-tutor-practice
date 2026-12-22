@@ -1,9 +1,18 @@
 @echo off
-rem Start CELPIP Claude Tutor Practice on Windows at http://127.0.0.1:8000 (port: CELPIP_PORT).
+rem Start CELPIP AI Tutor Practice on Windows at http://127.0.0.1:8000 (port: CELPIP_PORT).
 rem It always listens on this computer only (127.0.0.1): the app has no login, so it must not be on a network.
 rem Not tested on Windows yet: please report problems (see CONTRIBUTING.md).
 setlocal
 cd /d "%~dp0"
+
+rem First run: the guided setup (it checks what's needed and asks before installing anything).
+if not exist ".venv\installed-requirements.txt" (
+  powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0install.ps1" -NoStart
+  if errorlevel 1 (
+    pause
+    exit /b 1
+  )
+)
 
 if not exist ".venv\Scripts\python.exe" (
   echo First run: creating the virtual environment ^(Python 3.11 or newer is needed^)...
@@ -24,10 +33,10 @@ if errorlevel 1 (
 )
 
 if not exist ".env" copy ".env.example" ".env" >nul
-if not exist "data\models\kokoro" echo Tip: run ".venv\Scripts\python scripts\download_models.py" once for Speaking and Listening audio.
+if not exist "data\models\kokoro" echo The speech models aren't downloaded yet: the app shows a Download button (or run install.ps1).
 
 if "%CELPIP_PORT%"=="" set "CELPIP_PORT=8000"
-echo CELPIP Claude Tutor Practice running at http://127.0.0.1:%CELPIP_PORT%  ^(only reachable from this computer^)
+echo CELPIP AI Tutor Practice running at http://127.0.0.1:%CELPIP_PORT%  ^(only reachable from this computer^)
 echo Your browser opens in a few seconds. Keep this window open while you practise; close it to stop the app.
 rem Open the browser once the server has had a few seconds to start.
 start "" /min powershell -NoProfile -WindowStyle Hidden -Command "Start-Sleep -Seconds 5; Start-Process 'http://127.0.0.1:%CELPIP_PORT%'"

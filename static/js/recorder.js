@@ -1,10 +1,14 @@
 // Microphone recording with a live level meter. Audio never leaves the machine except to the local server.
+import { applyOutputToContext, audioSettings, micConstraints } from './audio.js';
 
 const MIME_TYPES = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4'];
 
 let audioCtx = null;
 function ctx() {
-  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (!audioCtx) {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    applyOutputToContext(audioCtx);
+  }
   if (audioCtx.state === 'suspended') audioCtx.resume();
   return audioCtx;
 }
@@ -15,7 +19,8 @@ export function beep(freq = 880, duration = 0.25) {
   const gain = ac.createGain();
   osc.frequency.value = freq;
   gain.gain.setValueAtTime(0.0001, ac.currentTime);
-  gain.gain.exponentialRampToValueAtTime(0.25, ac.currentTime + 0.02);
+  const loud = Math.max(0.0002, 0.25 * Math.max(0, Math.min(1, Number(audioSettings().volume))));
+  gain.gain.exponentialRampToValueAtTime(loud, ac.currentTime + 0.02);
   gain.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + duration);
   osc.connect(gain).connect(ac.destination);
   osc.start();
@@ -27,12 +32,15 @@ export async function openMic() {
     throw new Error('This browser cannot record audio. Use a recent Chrome, Edge or Firefox at http://127.0.0.1.');
   }
   try {
-    return await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-    });
+    return await navigator.mediaDevices.getUserMedia({ audio: micConstraints() });
   } catch (e) {
-    throw new Error(`Microphone not available: ${e.message || e.name}. Allow microphone access for this page.`);
+    throw new Error(`Microphone not available: ${e.message || e.name}. Allow microphone access for this page, and check the microphone in Settings → Audio.`);
   }
+}
+
+// After a change in Settings → Audio, the beeps use the new speakers.
+export function resetAudioOutput() {
+  if (audioCtx) applyOutputToContext(audioCtx);
 }
 
 export class Recorder {

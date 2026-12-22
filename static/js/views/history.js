@@ -1,5 +1,6 @@
 import { api, specs } from '../api.js';
 import { fmtDate, h, levelClass, toast } from '../dom.js';
+import { gradedBy } from '../grader.js';
 
 export async function historyView(root) {
   const [rows, s] = await Promise.all([api.get('/api/attempts?limit=300'), specs()]);
@@ -14,6 +15,7 @@ export async function historyView(root) {
       h('td', {}, h('span', { class: 'badge' }, r.section)),
       h('td', {}, h('a', { href: `#/attempt/${r.id}` }, r.title || '(deleted task)'), h('br'), h('small', { class: 'muted' }, label(r))),
       h('td', {}, status),
+      h('td', {}, h('small', { class: 'muted' }, r.model ? gradedBy(r) : r.section === 'reading' || r.section === 'listening' ? 'Answer key' : '')),
       h('td', {}, h('button', {
         class: 'ghost small', onclick: async () => {
           if (!window.confirm('Delete this attempt and its recording?')) return;
@@ -25,6 +27,6 @@ export async function historyView(root) {
   root.append(h('div', { class: 'stack' },
     h('h1', {}, 'History'),
     rows.length ? h('div', { class: 'card' }, h('table', { class: 'list' },
-      h('thead', {}, h('tr', {}, h('th', {}, 'When'), h('th', {}, 'Section'), h('th', {}, 'Task'), h('th', {}, 'Result'), h('th', {}, ''))), body))
+      h('thead', {}, h('tr', {}, h('th', {}, 'When'), h('th', {}, 'Section'), h('th', {}, 'Task'), h('th', {}, 'Result'), h('th', {}, 'Graded by'), h('th', {}, ''))), body))
       : h('div', { class: 'empty' }, 'No attempts yet.')));
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Create the "CELPIP Claude Tutor Practice" launcher: an icon on the Desktop and an entry in the app grid.
+# Create the "CELPIP AI Tutor Practice" launcher: an icon on the Desktop and an entry in the app grid.
 # Run it again if you move the project folder.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
@@ -7,14 +7,14 @@ chmod +x "$ROOT/launch.sh" "$ROOT/run.sh"
 
 APPS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 DESKTOP_DIR="$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")"
-FILE=celpip-claude-tutor-practice.desktop
+FILE=celpip-ai-tutor-practice.desktop
 mkdir -p "$APPS_DIR"
 
 entry() {
   cat <<EOF
 [Desktop Entry]
 Type=Application
-Name=CELPIP Claude Tutor Practice
+Name=CELPIP AI Tutor Practice
 Comment=Start the CELPIP practice app and open it in your browser
 Exec="$ROOT/launch.sh"
 Path=$ROOT
@@ -25,8 +25,10 @@ StartupNotify=false
 EOF
 }
 
-# Remove the launcher from before the app was renamed.
-rm -f "$APPS_DIR/celpip-tutor.desktop" "$DESKTOP_DIR/celpip-tutor.desktop"
+# Remove the launchers from before the app was renamed.
+for old in celpip-tutor.desktop celpip-claude-tutor-practice.desktop; do
+  rm -f "$APPS_DIR/$old" "$DESKTOP_DIR/$old"
+done
 
 entry > "$APPS_DIR/$FILE"
 chmod +x "$APPS_DIR/$FILE"

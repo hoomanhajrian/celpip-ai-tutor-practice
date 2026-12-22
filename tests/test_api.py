@@ -31,7 +31,7 @@ def fake_writing_grade(score):
     return WritingGrade(
         requirements_check=[RequirementCheck(requirement="Describe", addressed="fully", note="")],
         content_coherence=dim, vocabulary=dim, readability=dim, task_fulfillment=dim,
-        mistakes=[Mistake(quote="has been broke", category="grammar", fix="has been broken", why="past participle")],
+        mistakes=[Mistake(quote="has been broke", category="grammar", fix="has been broken", why="past participle", impact="high")],
         strengths=["clear purpose"], model_answer="Dear Ms. Lee, ...",
     )
 
@@ -195,3 +195,82 @@ def test_generate_needs_a_known_kind_or_section(fake_generation):
 def test_security_headers():
     r = client.get("/")
     assert "script-src 'self'" in r.headers["content-security-policy"]
+
+
+def test_results_say_which_model_graded_and_rank_mistakes(monkeypatch):
+    """Every result records the model and backend that actually answered, and mistakes come biggest-impact first."""
+    used = {"model": "gemini-helium-high", "provider": "antigravity"}
+
+    def generate(schema, system, user, **kw):
+        claude.last_usage.set(used)  # what claude.generate records for each call
+        if schema is WritingTaskGen:
+            return WritingTaskGen(title="Noisy Gym", scenario="The gym is loud.", recipient="Manager", formality="formal",
+                                  instructions="Write an email…", requirements=["a", "b", "c"], option_a="", option_b=""), used
+        grade = fake_writing_grade(9)
+        grade.mistakes = [Mistake(quote="teh", category="spelling", fix="the", why="typo", impact="low"),
+                          Mistake(quote="I am agree", category="grammar", fix="I agree", why="agree is a verb", impact="high"),
+                          Mistake(quote="very much people", category="word_choice", fix="many people", why="count noun",
+                                  impact="medium")]
+        return grade, used
+
+    monkeypatch.setattr(claude, "generate", generate)
+    r = client.post("/api/tasks/generate", json={"kind": "w1"}).json()
+    assert wait_job(r["job_id"])["status"] == "done"
+    task = client.get(f"/api/tasks/{r['task_id']}").json()
+    assert task["payload"]["generated_by"] == used  # the model that wrote the task
+    text = "Dear Manager,\n\nI am agree that teh gym is loud. " + "word " * 160
+    r = client.post("/api/writing/submit", json={"task_id": task["id"], "text": text, "seconds_used": 900}).json()
+    assert wait_job(r["job_id"])["status"] == "done"
+    result = client.get(f"/api/attempts/{r['attempt_id']}").json()["result"]
+    assert result["model"] == "gemini-helium-high" and result["provider"] == "antigravity"
+    assert [m["impact"] for m in result["mistakes"]] == ["high", "medium", "low"]
+    rows = db.query("SELECT provider, model FROM grades WHERE attempt_id=?", (r["attempt_id"],))
+    assert rows == [{"provider": "antigravity", "model": "gemini-helium-high"}]
+    bank = [m for m in client.get("/api/mistakes?section=writing").json() if m["attempt_id"] == r["attempt_id"]]
+    assert [m["impact"] for m in bank] == ["high", "medium", "low"]
+    assert [m["quote"] for m in client.get("/api/mistakes?impact=high").json()][:1] == ["I am agree"]
+
+
+def test_old_databases_get_the_impact_column(tmp_path):
+    import sqlite3
+
+    with sqlite3.connect(tmp_path / "celpip.db") as c:
+        c.execute("CREATE TABLE mistakes (id INTEGER PRIMARY KEY, attempt_id INTEGER, section TEXT NOT NULL, category TEXT "
+                  "NOT NULL, quote TEXT NOT NULL, fix TEXT NOT NULL, why TEXT NOT NULL, resolved INTEGER NOT NULL DEFAULT 0, "
+                  "created_at TEXT NOT NULL)")
+        c.execute("INSERT INTO mistakes(section, category, quote, fix, why, created_at) VALUES('writing','grammar','a','b','c','t')")
+    db.init_db(tmp_path)
+    with db.using(tmp_path):
+        assert db.query("SELECT quote, impact FROM mistakes") == [{"quote": "a", "impact": None}]
+
+
+def test_old_results_get_their_real_grader_from_the_usage_log(tmp_path):
+    db.init_db(tmp_path)
+    with db.using(tmp_path):
+        a1 = db.execute("INSERT INTO attempts(section, kind, status, result, created_at) VALUES('writing','w1','graded',?,?)",
+                        (db.dumps({"overall": 8, "model": "claude-sonnet-5-5"}), "2026-12-22T01:11:42+00:00"))
+        db.execute("INSERT INTO usage(provider, model, purpose, input_tokens, output_tokens, created_at) VALUES"
+                   "('antigravity','antigravity (account default)','grade-writing',1,1,'2026-12-22T01:13:25+00:00')")
+        a2 = db.execute("INSERT INTO attempts(section, kind, status, result, created_at) VALUES('writing','w1','graded',?,?)",
+                        (db.dumps({"overall": 9, "model": "claude-opus-5-5"}), "2026-12-22T02:00:00+00:00"))
+    db.init_db(tmp_path)  # the app starting again
+    with db.using(tmp_path):
+        r1 = db.query_one("SELECT result FROM attempts WHERE id=?", (a1,))["result"]
+        r2 = db.query_one("SELECT result FROM attempts WHERE id=?", (a2,))["result"]
+    assert r1["provider"] == "antigravity" and r1["model"] == "antigravity (account default)"
+    assert "provider" not in r2 and r2["model"] == "claude-opus-5-5"  # no usage logged for it: left as it was
+
+
+def test_unowned_computer_sign_ins_are_offered(monkeypatch):
+    from app import profiles
+    me = profiles.get("00000001")
+    try:
+        profiles.update("00000001", computer_login=False)  # the profile that had them was deleted, say
+        health = client.get("/api/health").json()
+        assert health["computer_login_free"] is True and health["computer_profile"] is None
+    finally:
+        profiles.update("00000001", computer_login=True)
+        from app import config
+        with profiles.use(me):
+            config.update({"claude_auth": "auto"})
+    assert client.get("/api/health").json()["computer_login_free"] is False
