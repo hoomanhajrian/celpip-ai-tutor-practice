@@ -68,6 +68,50 @@ def configured() -> bool:
     return bool(db.get_setting("plan_test_date"))
 
 
+TARGET_LEVELS = range(4, 13)  # CLB 4 to 12
+
+
+def recent_levels() -> dict[str, float | None]:
+    """Each skill's average over its last 5 graded answers (None if there are none yet)."""
+    out = {}
+    for section in SECTION_ORDER:
+        rows = db.query("SELECT overall FROM attempts WHERE section=? AND status='graded' AND overall IS NOT NULL "
+                        "ORDER BY id DESC LIMIT 5", (section,))
+        out[section] = round(statistics.fmean(r["overall"] for r in rows), 1) if rows else None
+    return out
+
+
+def advice(target: int, test_date: date, today: date | None = None) -> dict:
+    """A suggested number of full tests a week, from the gap between your weakest skill and your target and the
+    time left. A rule of thumb (roughly one level per two to three weeks of steady practice), not a prediction."""
+    today = today or date.today()
+    weeks = max(1.0, (test_date - today).days / 7)
+    levels = recent_levels()
+    known = {s: v for s, v in levels.items() if v is not None}
+    names = {"listening": "Listening", "reading": "Reading", "writing": "Writing", "speaking": "Speaking"}
+    if not known:
+        return {"suggested_per_week": 3, "levels": levels, "gap": None,
+                "text": "Take your first full test to see where you stand. Three tests a week is a good start; "
+                        "you can change it any time."}
+    weakest = min(known, key=known.get)
+    gap = round(target - known[weakest], 1)
+    untried = [names[s] for s, v in levels.items() if v is None]
+    later = f" No {', '.join(untried)} results yet: your first test will show those." if untried else ""
+    if gap <= 0:
+        return {"suggested_per_week": 2, "levels": levels, "gap": gap,
+                "text": f"Your recent levels already reach {target} in every skill you've practised. Two tests a "
+                        f"week keeps you sharp.{later}"}
+    # About 2.5 weeks per level at three tests a week; less time left means more tests a week (2 to 6).
+    pace = 3 * gap * 2.5 / weeks
+    suggested = max(2, min(6, math.ceil(pace)))
+    text = (f"Your weakest skill is {names[weakest]} (about level {known[weakest]:g}), {gap:g} below your target "
+            f"of {target}. With {weeks:.0f} week{'s' if round(weeks) != 1 else ''} left, about {suggested} tests "
+            f"a week is a good pace.")
+    if pace > 6:
+        text += f" That's a big step for the time left: also practise {names[weakest]} between tests."
+    return {"suggested_per_week": suggested, "levels": levels, "gap": gap, "text": text + later}
+
+
 def create_plan(test_date: date, per_week: int, today: date | None = None) -> None:
     """Replace the plan. Parts the old plan prepared but you never tried are reused, so no Claude work is lost."""
     dates = schedule(today or date.today(), test_date, per_week)

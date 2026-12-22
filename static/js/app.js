@@ -14,6 +14,7 @@ import { settingsView } from './views/settings.js';
 import { speakingExam } from './views/speaking.js';
 import { writingExam } from './views/writing.js';
 import { partOfRun, runBanner } from './testrun.js';
+import { audioQuickButton } from './views/audiosettings.js';
 
 async function taskView(root, ctx, id) {
   const [task, s] = await Promise.all([api.get(`/api/tasks/${id}`), specs()]);
@@ -22,6 +23,8 @@ async function taskView(root, ctx, id) {
   ctx.setNav(task.section);
   const run = await partOfRun(task.id);
   if (run) root.append(runBanner(run));
+  // Quick audio settings where audio matters: speakers and volume for Listening, the microphone too for Speaking.
+  if (task.section === 'listening' || task.section === 'speaking') root.append(h('div', { class: 'task-tools' }, audioQuickButton(task.section)));
   const views = { writing: writingExam, speaking: speakingExam, reading: readingExam, listening: listeningExam };
   return views[task.section](root, ctx, task, spec);
 }

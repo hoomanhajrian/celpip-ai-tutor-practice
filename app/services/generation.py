@@ -5,7 +5,6 @@ Reading/Listening: generate -> code checks (evidence quotes, markers, counts) ->
 key -> one repair round -> drop anything still failing. So every answer key that reaches you has been double-checked.
 """
 
-import re
 
 from .. import config, db, prompts
 from ..llm import claude
@@ -114,43 +113,23 @@ def _gen_speaking(job, kind: str, task_id: int) -> None:
         effort=config.get("claude_effort_generation"), purpose="generate-speaking",
     )
     payload = task.model_dump()
-    if spec["image"] and config.get("scene_illustrations") and task.scene_description:
-        job.progress(0.45, f"{claude.provider_name()} is drawing the picture…")
+    # Tasks 3, 4 and 8 show a picture. Gemini makes one with its image tool; with Claude, the scene is described
+    # in words (scene_description), which is also the fallback when a picture can't be made.
+    if spec["image"] and task.scene_description and config.get("scene_illustrations") and claude.backend() == "antigravity":
+        job.progress(0.45, "Gemini is making the picture…")
         try:
-            payload["image"] = _draw_scene(task_id, task.scene_description)
+            payload["image"] = _picture(task_id, task.scene_description)
+            payload["image_by"] = "Gemini"
         except claude.LLMError as e:
             payload["image_error"] = str(e)
     payload["topic_seed"] = seed
     _save(task_id, task.title, payload)
 
 
-_SVG_DANGEROUS = [
-    (re.compile(r"<script\b.*?</script\s*>", re.S | re.I), ""),
-    (re.compile(r"<foreignObject\b.*?</foreignObject\s*>", re.S | re.I), ""),
-    (re.compile(r"\son[a-z]+\s*=\s*(\"[^\"]*\"|'[^']*')", re.I), ""),
-    (re.compile(r"(xlink:)?href\s*=\s*(\"(?!#)[^\"]*\"|'(?!#)[^']*')", re.I), ""),
-]
-
-
-def sanitize_svg(text: str) -> str:
-    start, end = text.find("<svg"), text.rfind("</svg>")
-    if start == -1 or end == -1:
-        raise claude.LLMError(f"{claude.provider_name()} did not return a valid picture.")
-    svg = text[start:end + len("</svg>")]
-    for pattern, repl in _SVG_DANGEROUS:
-        svg = pattern.sub(repl, svg)
-    if 'xmlns="http://www.w3.org/2000/svg"' not in svg:
-        svg = svg.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"', 1)
-    return svg
-
-
-def _draw_scene(task_id: int, description: str) -> str:
-    text, _ = claude.generate_text(
-        prompts.SVG_SYSTEM, f"Draw this scene:\n{description}",
-        effort=config.get("claude_effort_light"), purpose="draw-scene", max_tokens=32000,
-    )
-    name = f"task_{task_id}.svg"
-    (db.image_dir() / name).write_text(sanitize_svg(text), encoding="utf-8")
+def _picture(task_id: int, description: str) -> str:
+    data, suffix, _usage = claude.make_image(description, purpose="draw-scene")
+    name = f"task_{task_id}{suffix}"
+    (db.image_dir() / name).write_bytes(data)
     return name
 
 

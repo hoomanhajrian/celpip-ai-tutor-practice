@@ -32,8 +32,23 @@ function startButton(t, ctx, cls = 'primary') {
 // ---------------- set-up form ----------------
 
 function setupCard(data, { onDone, onCancel }) {
-  const st = { date: data.configured && data.days_left > 0 ? data.test_date : '', perWeek: data.per_week || 3 };
+  const st = { date: data.configured && data.days_left > 0 ? data.test_date : '', perWeek: data.per_week || 3, target: data.target || 9 };
   const preview = h('div', { class: 'plan-preview' });
+  const advice = h('div');
+  const targetNote = h('small', { class: 'muted' });
+  const TARGET_NOTES = {
+    4: 'Level 4 is often what Canadian citizenship asks for (Speaking and Listening).',
+    7: 'Level 7 is the minimum for Express Entry\'s Federal Skilled Worker program.',
+    9: 'Level 9 and up earns more Express Entry points.',
+  };
+  const targetBtns = [4, 5, 6, 7, 8, 9, 10, 11, 12].map((n) => h('button', {
+    type: 'button', class: 'seg', 'aria-pressed': String(n === st.target), 'aria-label': `Level ${n}`,
+    onclick: () => {
+      st.target = n;
+      targetBtns.forEach((b, i) => b.setAttribute('aria-pressed', String(i + 4 === n)));
+      update();
+    },
+  }, String(n)));
   const hours = h('small', { class: 'muted' });
   const createBtn = h('button', { class: 'primary', type: 'submit', disabled: true }, data.configured ? 'Replace my plan' : 'Create my plan');
   const dateIn = h('input', {
@@ -41,26 +56,36 @@ function setupCard(data, { onDone, onCancel }) {
     oninput: () => { st.date = dateIn.value; update(); },
   });
   dateIn.value = st.date;
+  const setPerWeek = (n) => {
+    st.perWeek = n;
+    weekBtns.forEach((b, i) => b.setAttribute('aria-pressed', String(i + 1 === n)));
+    update();
+  };
   const weekBtns = [1, 2, 3, 4, 5, 6, 7].map((n) => h('button', {
     type: 'button', class: 'seg', 'aria-pressed': String(n === st.perWeek), 'aria-label': `${n} a week`,
-    onclick: () => {
-      st.perWeek = n;
-      weekBtns.forEach((b, i) => b.setAttribute('aria-pressed', String(i + 1 === n)));
-      update();
-    },
+    onclick: () => setPerWeek(n),
   }, String(n)));
 
   let seq = 0;
   async function update() {
     hours.textContent = `About ${st.perWeek * 3} hours of practice a week. Each full test takes about 3 hours.`;
+    targetNote.textContent = `CLB ${st.target} in every skill. ${TARGET_NOTES[st.target] || ''} Check what your program needs.`;
     createBtn.disabled = true;
     if (!st.date) {
       setChildren(preview, h('span', { class: 'muted' }, 'Choose your test date to see your schedule.'));
+      setChildren(advice);
       return;
     }
     const mine = ++seq;
     try {
-      const p = await api.post('/api/plan/preview', { test_date: st.date, per_week: st.perWeek });
+      const p = await api.post('/api/plan/preview', { test_date: st.date, per_week: st.perWeek, target: st.target });
+      const a = p.advice;
+      setChildren(advice, h('div', { class: 'card soft tight stack plan-advice' },
+        h('p', {}, h('strong', {}, `Suggested: ${a.suggested_per_week} tests a week. `), a.text),
+        a.suggested_per_week !== st.perWeek
+          ? h('div', {}, h('button', { type: 'button', class: 'small', onclick: () => setPerWeek(a.suggested_per_week) }, `Use ${a.suggested_per_week} a week`))
+          : null,
+        h('small', { class: 'muted' }, 'A rule of thumb from your recent scores and the time left, not a prediction.')));
       if (mine !== seq) return;
       const extra = p.dates.length - 12;
       setChildren(preview,
@@ -86,7 +111,7 @@ function setupCard(data, { onDone, onCancel }) {
     }
     createBtn.disabled = true;
     try {
-      onDone(await api.post('/api/plan/setup', { test_date: st.date, per_week: st.perWeek }));
+      onDone(await api.post('/api/plan/setup', { test_date: st.date, per_week: st.perWeek, target: st.target }));
       toast('Your study plan is ready.', 'ok');
     } catch (err) {
       toast(err.message, 'error');
@@ -97,15 +122,20 @@ function setupCard(data, { onDone, onCancel }) {
   update();
   return h('form', { class: 'card stack setup-card', onsubmit: submit },
     h('h2', {}, data.configured ? 'Change your plan' : 'Set up your study plan'),
-    h('p', { class: 'muted' }, 'Tell the app when your CELPIP test is and how often you want to practise. It schedules full practice tests from today until then: Listening, Reading, Writing and Speaking in official order, like the real test.'),
+    h('p', { class: 'muted' }, 'Tell the app when your CELPIP test is, the level you\'re aiming for and how often you want to practise. It schedules full practice tests from today until then: Listening, Reading, Writing and Speaking in official order, like the real test. Your dashboard and score reports measure you against your target.'),
     data.old_plan ? h('div', { class: 'card warn' }, 'Plans are now built around your test date, with full practice tests. Parts your 30-day plan already prepared are reused, so no work is lost.') : null,
     h('div', { class: 'setup-field' },
       h('label', { for: 'plan-date' }, 'When is your CELPIP test?'),
       dateIn),
     h('div', { class: 'setup-field' },
+      h('span', { class: 'field-label', id: 'target-label' }, 'What level are you aiming for?'),
+      h('div', { class: 'seg-group', role: 'group', 'aria-labelledby': 'target-label' }, targetBtns),
+      targetNote),
+    h('div', { class: 'setup-field' },
       h('span', { class: 'field-label', id: 'per-week-label' }, 'How many full practice tests a week?'),
       h('div', { class: 'seg-group', role: 'group', 'aria-labelledby': 'per-week-label' }, weekBtns),
       hours),
+    advice,
     preview,
     h('small', { class: 'muted' }, `Before a test starts, the app writes all 20 parts, so the test runs without waiting; it grades your Writing and Speaking in the background while you go on. With background preparation on, the app keeps the next ${data.bank.ahead} tests ready ahead of time.`),
     h('div', { class: 'row' }, createBtn, onCancel ? h('button', { type: 'button', class: 'ghost', onclick: onCancel }, 'Cancel') : null));
@@ -242,7 +272,7 @@ export async function planView(root, ctx) {
       h('div', { class: 'grid two' }, shown.map((t) => testCard(t, data, ctx))),
       h('div', { class: 'row' },
         hidden ? h('button', { class: 'ghost small', onclick: () => { showAll = true; render(); } }, `Show all ${data.tests.length} tests`) : null,
-        h('button', { class: 'ghost small', onclick: () => setMode('setup') }, 'Change test date or tests a week')));
+        h('button', { class: 'ghost small', onclick: () => setMode('setup') }, 'Change target, test date or tests a week')));
   }
 
   await refresh();

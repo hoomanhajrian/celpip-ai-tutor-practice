@@ -1,5 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
-  <rect width="128" height="128" rx="28" fill="#3b5bdb"/>
-  <text x="64" y="86" font-size="64" font-family="sans-serif" font-weight="700" fill="#ffffff" text-anchor="middle">9+</text>
-  <text x="64" y="112" font-size="16" font-family="sans-serif" font-weight="600" fill="#dbe4ff" text-anchor="middle" letter-spacing="2">CELPIP</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="CELPIP AI Tutor Practice">
+  <defs>
+    <linearGradient id="bg" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="512" y2="512">
+      <stop offset="0" stop-color="#7b5cf0"/>
+      <stop offset="1" stop-color="#3f51c9"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="116" fill="url(#bg)"/>
+  <!-- C for CELPIP: a thick ring, open to the right -->
+  <path d="M 382.3 369.8 A 170 170 0 1 1 382.3 142.2" fill="none" stroke="#ffffff" stroke-width="56" stroke-linecap="round"/>
+  <!-- P for Practice, inside the C -->
+  <path d="M 226 342 V 170 H 282 A 50 50 0 0 1 282 270 H 226" fill="none" stroke="#ffc94d" stroke-width="48" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

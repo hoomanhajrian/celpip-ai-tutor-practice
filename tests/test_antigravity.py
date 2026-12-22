@@ -37,6 +37,21 @@ FAKE = textwrap.dedent('''\
         print("Orchestrator (Neon)\tOrchestrator (Neon)")
         sys.exit(0)
     stdin = sys.stdin.read()
+    if "image generation tool" in stdin:  # the image tool saves its picture in agy's own folder, not where asked
+        conv, sub = "11111111-2222-3333-4444-555555555555", "66666666-7777-8888-9999-000000000000"
+        brain = os.path.join(os.environ["HOME"], ".gemini", "antigravity-cli", "brain")
+        for c in (conv, sub):
+            os.makedirs(os.path.join(brain, c), exist_ok=True)
+        if not os.environ.get("FAKE_NO_IMAGE"):
+            with open(os.path.join(brain, conv, "park_scene_1797911254039.jpg"), "wb") as f:
+                f.write(bytes([255, 216, 255, 224]) + b"0" * 100)
+        with open(os.environ["FAKE_AGY_LOG"], "w") as log:
+            json.dump({{"args": sys.argv[1:], "stdin": stdin, "home": os.environ["HOME"]}}, log)
+        print(json.dumps({{"event": "step_update", "step_update": {{"tool_name": "invoke_subagent",
+                          "subagent_info": {{"subagents": [{{"conversation_id": sub, "type_name": "image-generator"}}]}}}}}}))
+        print(json.dumps({{"event": "result", "result": {{"conversation_id": conv, "status": "SUCCESS", "response": "DONE",
+                          "usage": {{"input_tokens": 5, "output_tokens": 7}}}}}}))
+        sys.exit(0)
     with open(os.environ["FAKE_AGY_LOG"], "w") as log:
         json.dump({{"args": sys.argv[1:], "stdin": stdin, "cwd": os.getcwd(), "env_keys": sorted(os.environ),
                    "home": os.environ["HOME"], "dbus": os.environ.get("DBUS_SESSION_BUS_ADDRESS")}}, log)
@@ -245,3 +260,62 @@ def test_deleting_a_profile_removes_its_google_login(fake_agy, friend_profile):
     profiles.delete(friend_profile["id"])
     assert not home.exists()
     assert "antigravity" in profiles._LEGACY_ENTRIES and "claude-code" in profiles._LEGACY_ENTRIES
+
+
+@pytest.fixture
+def fake_home(fake_agy, monkeypatch, tmp_path):
+    """This computer's HOME, for agy's own folders (never the real one in tests)."""
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("FAKE_OWNER_HOME", str(home))
+    return home
+
+
+def test_gemini_makes_the_speaking_picture_and_cleans_up(fake_agy, fake_home):
+    log, _ = fake_agy
+    data, suffix, usage = claude.make_image("A busy park on a sunny morning.", purpose="draw-scene")
+    assert data.startswith(bytes([255, 216, 255])) and suffix == ".jpg"
+    assert usage["provider"] == "antigravity" and usage["model"] == "gemini-4-neon-high"
+    call = json.loads(log.read_text())
+    settings = json.loads(call["args"][call["args"].index("--settings") + 1])
+    assert {"command(*)", "write_file(*)", "read_url(*)", "execute_url(*)", "mcp(*)"} <= set(settings["permissions"]["deny"])
+    assert "A busy park on a sunny morning." in json.loads(call["stdin"])["message"]["content"]
+    brain = fake_home / ".gemini" / "antigravity-cli" / "brain"
+    assert brain.is_dir() and list(brain.iterdir()) == []  # its conversation and sub-conversation folders are gone
+
+
+def test_no_picture_means_words(fake_agy, fake_home, monkeypatch):
+    monkeypatch.setenv("FAKE_NO_IMAGE", "1")
+    with pytest.raises(claude.LLMError, match="described in words"):
+        claude.make_image("A park.", purpose="draw-scene")
+
+
+def _speaking_task(*a, **k):
+    from app.schemas import SpeakingTaskGen
+    return SpeakingTaskGen(title="Park", instructions="Describe the scene.", requirements=["Describe people"],
+                           scene_description="A busy park with a man and his dog.", options=[], third_option=None), {}
+
+
+def test_speaking_pictures_come_from_gemini_and_words_from_claude(fake_agy, monkeypatch):
+    from app.services import generation
+
+    class Job:
+        def progress(self, *a):
+            pass
+
+    monkeypatch.setattr(claude, "generate", _speaking_task)
+    monkeypatch.setattr(claude, "make_image", lambda d, **k: (bytes([255, 216, 255, 224]) + b"x", ".jpg", {}))
+    task_id = generation.create_placeholder("s3")
+    generation._gen_speaking(Job(), "s3", task_id)
+    payload = db.query_one("SELECT payload FROM tasks WHERE id=?", (task_id,))["payload"]
+    assert payload["image"] == f"task_{task_id}.jpg" and payload["image_by"] == "Gemini"
+    assert (db.image_dir() / payload["image"]).read_bytes().startswith(bytes([255, 216, 255]))
+
+    config.update({"claude_backend": "claude_code"})
+    monkeypatch.setattr(claude, "make_image", lambda *a, **k: pytest.fail("Claude doesn't make pictures"))
+    task_id = generation.create_placeholder("s3")
+    generation._gen_speaking(Job(), "s3", task_id)
+    payload = db.query_one("SELECT payload FROM tasks WHERE id=?", (task_id,))["payload"]
+    assert "image" not in payload and payload["scene_description"].startswith("A busy park")
+

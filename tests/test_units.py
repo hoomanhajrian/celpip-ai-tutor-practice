@@ -163,15 +163,6 @@ def test_drop_questions_fills_blank_with_key():
     assert "Swimming is great" in s.passages[0].text
 
 
-def test_sanitize_svg_removes_scripts_and_external_refs():
-    dirty = ('junk<svg viewBox="0 0 8 5"><script>alert(1)</script><rect onclick="x()" width="8"/>'
-             '<image href="http://evil/x.png"/><use href="#ok"/></svg>tail')
-    clean = generation.sanitize_svg(dirty)
-    assert clean.startswith("<svg") and clean.endswith("</svg>")
-    assert "script" not in clean and "onclick" not in clean and "evil" not in clean
-    assert 'href="#ok"' in clean and 'xmlns="http://www.w3.org/2000/svg"' in clean
-
-
 def test_specs_lookup():
     assert spec_for("s5")["choose"] == 60
     assert spec_for("r4")["questions"] == 10

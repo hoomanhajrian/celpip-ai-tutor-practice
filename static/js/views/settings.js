@@ -206,7 +206,7 @@ export async function settingsView(root) {
     h('h2', {}, 'Claude or Gemini'),
     field('Backend', backendSel, 'Claude Code runs the official claude program signed in with your claude.ai plan; Gemini runs Google\'s official Antigravity CLI (agy) signed in with your Google account. Both are for your own use only and count against that plan\'s limits, with no per-call charge. The Claude API is billed per call.'),
     ...claudeOnly, ...agyOnly,
-    check('scene_illustrations', 'Draw pictures for Speaking Tasks 3, 4 and 8', 'The AI draws an SVG picture (on the Claude API, ~$0.05–0.20 each). Off: the scene is described in words.'));
+    check('scene_illustrations', 'Pictures for Speaking Tasks 3, 4 and 8', 'With Gemini, Gemini makes a photo-style picture of the scene (about 45 seconds each, from your Google plan\'s quota). With Claude, or with this off, the scene is described in words.'));
 
   const usageRow = (label, u) => h('tr', {}, h('td', {}, label), h('td', {}, u.calls), h('td', { class: 'mono' }, `${u.input_tokens.toLocaleString()} / ${u.output_tokens.toLocaleString()}`),
     h('td', { class: 'mono' }, u.cache_read_tokens.toLocaleString()), h('td', { class: 'mono' }, `$${u.cost_usd.toFixed(3)}`));
@@ -230,7 +230,7 @@ export async function settingsView(root) {
         check('precise_mode', 'Precise mode', 'Grades each answer several times independently and takes the median per dimension. Flags low confidence when passes disagree. Costs about N× more.'),
         field('Passes in precise mode', number('precise_passes', { min: 2, max: 5 })),
         check('apply_length_caps', 'Apply Task Fulfillment caps', 'Caps the score for answers far under length, missing requirements, or using little of the speaking time.'),
-        field('Target level', number('target_level', { min: 4, max: 12 })),
+        field('Target level (CLB)', number('target_level', { min: 4, max: 12, id: 'target-level' }), 'The level you\'re aiming for in every skill. Your study plan, dashboard and score reports measure you against it.'),
         h('h2', {}, 'Local models'),
         field('Whisper model (speech-to-text)', select('whisper_model', WHISPER_MODELS)),
         field('Listening voices', select('tts_engine', [['kokoro', 'Kokoro (local, natural)'], ['browser', 'Browser voice']])),
@@ -249,7 +249,11 @@ export async function settingsView(root) {
   const scrollTo = sessionStorage.getItem('celpip-scroll');
   if (scrollTo) {
     sessionStorage.removeItem('celpip-scroll');
-    setTimeout(() => document.getElementById(scrollTo)?.scrollIntoView({ block: 'start' }), 50);
+    setTimeout(() => {
+      const el = document.getElementById(scrollTo);
+      el?.scrollIntoView({ block: scrollTo === 'target-level' ? 'center' : 'start' });
+      if (el?.tagName === 'INPUT') el.focus();
+    }, 50);
   }
 }
 
