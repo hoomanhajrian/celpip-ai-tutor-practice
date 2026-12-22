@@ -1,14 +1,24 @@
 #!/usr/bin/env bash
 # Create the "CELPIP AI Tutor Practice" launcher: an icon on the Desktop and an entry in the app grid.
-# Run it again if you move the project folder.
+# Run it again if you move the project folder. run.sh runs it by itself when the app's icon changes.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
 chmod +x "$ROOT/launch.sh" "$ROOT/run.sh"
 
 APPS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+ICONS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/icons"
 DESKTOP_DIR="$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")"
 FILE=celpip-ai-tutor-practice.desktop
-mkdir -p "$APPS_DIR"
+mkdir -p "$APPS_DIR" "$ICONS_DIR"
+
+# GNOME (the dock, the app grid and the desktop icons) keeps showing the picture it loaded for an icon's
+# path, so the icon is copied under a name that changes whenever the icon does.
+HASH="$(sha256sum "$ROOT/static/icon.svg" | cut -c1-10)"
+ICON="$ICONS_DIR/celpip-ai-tutor-practice-$HASH.svg"
+if [ ! -f "$ICON" ]; then
+  rm -f "$ICONS_DIR"/celpip-ai-tutor-practice-*.svg
+  cp "$ROOT/static/icon.svg" "$ICON"
+fi
 
 entry() {
   cat <<EOF
@@ -18,7 +28,7 @@ Name=CELPIP AI Tutor Practice
 Comment=Start the CELPIP practice app and open it in your browser
 Exec="$ROOT/launch.sh"
 Path=$ROOT
-Icon=$ROOT/static/icon.svg
+Icon=$ICON
 Terminal=true
 Categories=Education;
 StartupNotify=false
