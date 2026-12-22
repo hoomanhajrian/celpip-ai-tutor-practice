@@ -25,13 +25,20 @@ const GOOGLE_DATA_NOTE = 'Google\'s Antigravity terms let Google use what you se
 function antigravityStatus(ag) {
   const code = (t) => h('code', {}, t);
   if (ag.ready) {
-    return [`Antigravity CLI ${ag.version || ''}, signed in with your Google account ✓`,
-      ['Grading and generation use your Google plan\'s Antigravity quota (no per-call charge). Personal use only: Google doesn\'t allow sharing one person\'s plan. ', GOOGLE_DATA_NOTE]];
+    return [`Antigravity CLI ${ag.version || ''}, signed in with ${ag.own_login ? 'this profile\'s own' : 'your'} Google account ✓`,
+      [ag.own_login ? 'This profile uses its own Google account, never the one signed in on this computer. ' : '',
+        'Grading and generation use that Google plan\'s Antigravity quota (no per-call charge). Personal use only: Google doesn\'t allow sharing one person\'s plan. ', GOOGLE_DATA_NOTE]];
   }
   if (ag.allowed === false) return ['not available in this profile', [ag.problem]];
+  if (ag.shared_account) return ['signed in with another profile\'s Google account', [ag.problem]];
+  if (ag.found && !ag.logged_in && ag.own_login) {
+    return ['Antigravity isn\'t signed in for this profile yet', [
+      'This profile signs in with its own Google account. In a terminal, run ', code(ag.login_command),
+      '. Open the link it prints in your browser and sign in with your own Google account (if the browser is signed in as someone else, choose "Use another account"), then paste the code back into the terminal. Then press Test connection.']];
+  }
   if (!ag.found) {
     return ['the Antigravity CLI isn\'t installed', ['In a terminal, run ', code(ag.install_command), ', then ', code(ag.login_command),
-      ' and sign in with your Google account. Then press Test connection.']];
+      ' and sign in with your own Google account. Then press Test connection.']];
   }
   if (!ag.logged_in) {
     return ['the Antigravity CLI isn\'t signed in', ['In a terminal, run ', code(ag.login_command), ' and sign in with your Google account. Then press Test connection.']];
@@ -62,8 +69,8 @@ function profileCard(health) {
       h('div', { class: 'row' }, h('a', { class: 'btn small', href: '#/profiles' }, 'Switch profile'),
         h('a', { class: 'btn small', href: '#/profiles/manage' }, 'Manage profiles'))),
     h('small', { class: 'muted' }, p.computer_login
-      ? 'This profile uses the Claude sign-in already set up on this computer. Other profiles each connect their own Claude account.'
-      : 'This profile uses its own Claude account, never the one already set up on this computer. Connect it below: Claude Code with your Claude subscription, or the Claude API.'));
+      ? 'This profile uses the Claude and Google sign-ins already set up on this computer. Other profiles each connect their own accounts.'
+      : 'This profile uses its own accounts, never the ones already set up on this computer. Connect one below: Claude Code with your Claude subscription, the Claude API, or Gemini through Antigravity with your Google account.'));
 }
 
 function claudeStatus(health) {
@@ -206,7 +213,7 @@ export async function settingsView(root) {
       statusBox,
       h('small', { class: 'muted' }, health.profile.computer_login
         ? 'The app uses the Claude or Google account signed in on this computer, and only this computer can open it: it refuses connections from other computers and from other websites.'
-        : 'The app uses this profile\'s own Claude account, and only this computer can open it: it refuses connections from other computers and from other websites.'),
+        : 'The app uses this profile\'s own Claude or Google account, and only this computer can open it: it refuses connections from other computers and from other websites.'),
       h('p', {}, `Whisper (${health.whisper_model}): ${health.whisper_ready ? 'downloaded ✓' : 'not downloaded'} · Kokoro voices: ${health.kokoro_ready ? 'downloaded ✓' : 'not downloaded'}`),
       !health.whisper_ready || !health.kokoro_ready ? h('small', { class: 'muted' }, 'Run python scripts/download_models.py once to fetch the local models.') : null),
     h('div', { class: 'grid two' },

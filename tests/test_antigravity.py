@@ -1,6 +1,7 @@
 """Gemini through the Antigravity CLI, tested against a fake `agy` program (no Google account, no network)."""
 
 import json
+import os
 import stat
 import sys
 import textwrap
@@ -19,8 +20,14 @@ FAKE = textwrap.dedent('''\
     args = sys.argv[1:]
     if args == ["--version"]:
         print("agy 1.6.2"); sys.exit(0)
+    own = os.environ["HOME"] != os.environ["FAKE_OWNER_HOME"]  # a profile's own login (HOME is its folder)
     if args == ["login", "--status"]:
-        sys.exit(1 if os.environ.get("FAKE_AGY_LOGGED_OUT") else 0)
+        if os.environ.get("FAKE_AGY_LOGGED_OUT") or (own and not os.path.exists(os.path.join(os.environ["HOME"], ".fake-login"))):
+            print("Error: not signed in; run 'agy login' to sign in"); sys.exit(1)
+        who = "owner" if not own or os.environ.get("FAKE_SAME") else "friend-" + os.path.basename(os.path.dirname(os.environ["HOME"]))
+        print(f"Signed in as {{who}}@example.com (Google OAuth)."); sys.exit(0)
+    if args and args[0] == "--no-server":
+        args = args[1:]
     if args[:3] == ["conversations", "clean", "--yes"]:
         open(os.environ["FAKE_AGY_LOG"] + ".cleaned", "w").write(" ".join(args[3:])); sys.exit(0)
     if args == ["models"]:
@@ -31,7 +38,8 @@ FAKE = textwrap.dedent('''\
         sys.exit(0)
     stdin = sys.stdin.read()
     with open(os.environ["FAKE_AGY_LOG"], "w") as log:
-        json.dump({{"args": args, "stdin": stdin, "cwd": os.getcwd(), "env_keys": sorted(os.environ)}}, log)
+        json.dump({{"args": sys.argv[1:], "stdin": stdin, "cwd": os.getcwd(), "env_keys": sorted(os.environ),
+                   "home": os.environ["HOME"], "dbus": os.environ.get("DBUS_SESSION_BUS_ADDRESS")}}, log)
     print(json.dumps({{"event": "init", "init": {{"cwd": os.getcwd(), "tools": []}}}}))
     print(json.dumps({{"event": "step_update", "step_update": {{"text_delta": "..."}}}}))
     print(json.dumps({{"event": "result", "result": json.loads(open(os.environ["FAKE_AGY_RESULT"]).read())}}))
@@ -55,8 +63,10 @@ def fake_agy(monkeypatch, tmp_path):
     monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
     monkeypatch.setenv("GEMINI_API_KEY", "must-not-reach-agy")
     monkeypatch.setenv("AGY_ADC_AUTH", "true")
-    monkeypatch.setattr(antigravity, "_status_cache", None)
-    monkeypatch.setattr(antigravity, "_models_cache", None)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "owner-config"))
+    monkeypatch.setenv("FAKE_OWNER_HOME", os.environ["HOME"])
+    monkeypatch.setattr(antigravity, "_status_cache", {})
+    monkeypatch.setattr(antigravity, "_models_cache", {})
     config.update({"claude_backend": "antigravity", "agy_model": "gemini-4-neon-high"})
 
     def set_result(data):
@@ -73,6 +83,7 @@ def test_generate_runs_agy_headless_with_every_tool_denied(fake_agy):
     call = json.loads(log.read_text())
     args = call["args"]
     assert args[0] == "--print="  # print mode; the prompt itself goes on stdin
+    assert call["home"] == os.environ["HOME"]  # this computer's own sign-in
     for flag, value in [("--input-format", "stream-json"), ("--output-format", "stream-json"), ("--model", "gemini-4-neon-high")]:
         assert args[args.index(flag) + 1] == value
     assert "--disable-slash-commands" in args
@@ -90,7 +101,7 @@ def test_generate_runs_agy_headless_with_every_tool_denied(fake_agy):
     # Always the Google sign-in: no API key or Cloud project switch reaches the CLI.
     assert "GEMINI_API_KEY" not in call["env_keys"] and "AGY_ADC_AUTH" not in call["env_keys"]
     # Runs from its own empty folder outside the project, so no repository AGENTS.md / GEMINI.md is read.
-    assert call["cwd"] == str(antigravity.work_dir()) and not antigravity.work_dir().is_relative_to(db.BASE_DIR)
+    assert call["cwd"] == str(antigravity.work_dir(None)) and not antigravity.work_dir(None).is_relative_to(db.BASE_DIR)
     # The call's conversation is removed from agy's local history afterwards.
     assert (log.parent / "log.json.cleaned").read_text() == "c1"
     row = db.query_one("SELECT * FROM usage WHERE purpose='test-agy' ORDER BY id DESC")
@@ -117,14 +128,14 @@ def test_errors_are_explained(fake_agy, monkeypatch):
     with pytest.raises(claude.LLMError, match="Pick another model"):
         claude.generate(DrillCheck, "S", "U", effort="low", purpose="t")
     monkeypatch.setenv("FAKE_AGY_LOGGED_OUT", "1")
-    monkeypatch.setattr(antigravity, "_status_cache", None)
+    monkeypatch.setattr(antigravity, "_status_cache", {})
     with pytest.raises(claude.LLMError, match="agy login"):
         claude.generate(DrillCheck, "S", "U", effort="low", purpose="t")
 
 
 def test_not_installed(monkeypatch, tmp_path):
     monkeypatch.setenv("CELPIP_AGY_CLI", str(tmp_path / "missing"))
-    monkeypatch.setattr(antigravity, "_status_cache", None)
+    monkeypatch.setattr(antigravity, "_status_cache", {})
     info = antigravity.status()
     assert info["found"] is False and antigravity.INSTALL_COMMAND in info["problem"]
 
@@ -142,33 +153,87 @@ def test_models_health_and_settings(fake_agy):
     assert c.put("/api/settings", json={"agy_model": "Orchestrator (Neon)"}).json()["settings"]["agy_model"] == "Orchestrator (Neon)"
 
 
-def test_only_the_computer_profile_can_use_it(fake_agy):
-    """agy has one Google sign-in per computer account, and Google doesn't allow sharing a plan."""
+@pytest.fixture
+def friend_profile():
     other = profiles.create("Gemini friend")
+    yield other
+    if profiles.get(other["id"]):
+        profiles.delete(other["id"])
+
+
+def test_each_profile_signs_in_with_its_own_google_account(fake_agy, friend_profile):
+    """Another profile runs agy with its own HOME and the keyring out of reach, so its login is its own."""
+    log, _ = fake_agy
+    home = profiles.folder(friend_profile) / "antigravity"
+    with profiles.use(friend_profile):
+        config.update({"claude_backend": "antigravity"})
+        info = antigravity.status()
+        assert info["allowed"] and info["own_login"] and not info["logged_in"]
+        cmd = antigravity.login_command()
+        assert f"HOME={home}" in cmd and "DBUS_SESSION_BUS_ADDRESS=unix:path=" in cmd and cmd.endswith("agy login --no-browser")
+        assert cmd in info["problem"]
+        with pytest.raises(claude.LLMError, match="isn't signed in"):
+            claude.generate(DrillCheck, "S", "U", effort="low", purpose="t")
+        (home / ".fake-login").write_text("")  # the friend ran the command and signed in
+        assert antigravity.status(refresh=True)["ready"] is True
+        parsed, _ = claude.generate(DrillCheck, "S", "U", effort="low", purpose="t")
+        assert parsed.correct is True
+    call = json.loads(log.read_text())
+    assert call["home"] == str(home) and call["dbus"] == f"unix:path={home / 'no-keyring'}"
+    assert call["args"][0] == "--no-server"  # never attaches to a shared agy server signed in as someone else
+    assert "XDG_CONFIG_HOME" not in call["env_keys"]  # config follows the profile's HOME
+    assert call["cwd"] == str(antigravity.work_dir(home)) != str(antigravity.work_dir(None))
+
+
+def test_two_profiles_on_one_google_account_are_refused(fake_agy, friend_profile, monkeypatch):
+    home = profiles.folder(friend_profile) / "antigravity"
+    home.mkdir(parents=True)
+    (home / ".fake-login").write_text("")
+    monkeypatch.setenv("FAKE_SAME", "1")
+    with profiles.use(friend_profile):
+        info = antigravity.status()
+    assert info["ready"] is False and "same Google account" in info["problem"] and "Test" in info["problem"]
+    assert "example.com" not in json.dumps(info)  # the account itself is never shown
+    assert antigravity.status()["ready"] is True  # this computer's own profile is fine
+
+
+def test_without_separate_logins_only_the_computer_profile_can_use_it(fake_agy, friend_profile, monkeypatch):
+    """macOS and Windows: agy always uses the system keychain, so one Google sign-in per computer account."""
+    monkeypatch.setattr(antigravity, "OWN_LOGIN_SUPPORTED", False)
+    with profiles.use(friend_profile):
+        config.update({"claude_backend": "antigravity"})
+        assert antigravity.status()["ready"] is False and not antigravity.allowed()
+        with pytest.raises(claude.LLMError, match="one Google sign-in"):
+            claude.generate(DrillCheck, "S", "U", effort="low", purpose="t")
+    new = profiles.create("Copy of agy")
     try:
-        with profiles.use(other):
-            config.update({"claude_backend": "antigravity"})
-            assert antigravity.status()["ready"] is False and not antigravity.allowed()
-            with pytest.raises(claude.LLMError, match="only works in the profile"):
-                claude.generate(DrillCheck, "S", "U", effort="low", purpose="t")
-        # Moving this computer's sign-ins away from a profile on Antigravity switches it back to Claude.
-        profiles.update(other["id"], computer_login=True)
-        with profiles.use(profiles.get(other["id"])):
-            assert antigravity.allowed()
-        me = profiles.get("00000001")
-        with profiles.use(me):
-            assert config.get("claude_backend") == "claude_code"
+        with profiles.use(new):
+            assert config.get("claude_backend") == "claude_code"  # never inherits what it can't use
+    finally:
+        profiles.delete(new["id"])
+    try:
+        profiles.update(friend_profile["id"], computer_login=True)
+        with profiles.use(profiles.get("00000001")):
+            assert config.get("claude_backend") == "claude_code"  # lost the computer's sign-in
     finally:
         profiles.update("00000001", computer_login=True)
         with profiles.use(profiles.get("00000001")):
             config.update({"claude_backend": "antigravity", "claude_auth": "auto"})
-        profiles.delete(other["id"])
 
 
-def test_new_profiles_never_inherit_antigravity(fake_agy):
+def test_new_profiles_keep_antigravity_where_they_can_sign_in(fake_agy):
     new = profiles.create("Copy of agy")
     try:
         with profiles.use(new):
-            assert config.get("claude_backend") == "claude_code"
+            assert config.get("claude_backend") == "antigravity"  # they sign in with their own Google account
     finally:
         profiles.delete(new["id"])
+
+
+def test_deleting_a_profile_removes_its_google_login(fake_agy, friend_profile):
+    home = profiles.folder(friend_profile) / "antigravity"
+    home.mkdir(parents=True)
+    (home / ".fake-login").write_text("")
+    profiles.delete(friend_profile["id"])
+    assert not home.exists()
+    assert "antigravity" in profiles._LEGACY_ENTRIES and "claude-code" in profiles._LEGACY_ENTRIES

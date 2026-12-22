@@ -73,10 +73,10 @@ function addProfileForm(data, onChange, onCancel) {
   h('h2', {}, first ? 'Create your profile' : 'Add a profile'),
   h('label', { class: 'field', for: 'new-profile-name' }, 'Name', name),
   data.computer_login_taken ? h('small', { class: 'muted' },
-    'The new profile connects its own Claude account (in Settings, after you create it). It never uses another profile\'s Claude account.')
+    'The new profile connects its own Claude or Google account (in Settings, after you create it). It never uses another profile\'s account.')
     : h('label', { class: 'check', for: 'new-profile-computer' }, computer,
-      h('span', {}, h('strong', {}, 'Use the Claude sign-in already set up on this computer'), h('br'),
-        h('small', { class: 'muted' }, 'Only for the person who set it up. Everyone else leaves this off and connects their own Claude account in Settings.'))),
+      h('span', {}, h('strong', {}, 'Use the Claude and Google sign-ins already set up on this computer'), h('br'),
+        h('small', { class: 'muted' }, 'Only for the person who set it up. Everyone else leaves this off and connects their own Claude or Google account in Settings.'))),
   h('div', { class: 'row' },
     h('button', { class: 'primary', type: 'submit' }, 'Create profile'),
     onCancel ? h('button', { class: 'ghost', type: 'button', onclick: onCancel }, 'Cancel') : null));
@@ -146,7 +146,7 @@ export async function manageProfilesView(root, ctx, onChange, startAdding = fals
     let antProfile = null;
     try { ({ ant_profile: antProfile } = await api.get(`/api/profiles/${p.id}/removal`)); } catch { /* still offer to delete */ }
     const ok = await confirmDialog(`Delete ${p.name}?`,
-      `This deletes all of ${p.name}'s practice: answers, scores, recordings, study plan and settings${p.computer_login ? '' : ', and the Claude Code sign-in kept for this profile'}. It can't be undone.`
+      `This deletes all of ${p.name}'s practice: answers, scores, recordings, study plan and settings${p.computer_login ? '' : ', and the Claude Code and Antigravity sign-ins kept for this profile'}. It can't be undone.`
         + (antProfile ? ` Their Claude API sign-in is kept by the ant tool, outside the app. To remove it too, run "ant --profile ${antProfile} auth logout" in a terminal.` : ''),
       [{ label: 'Cancel', value: false }, { label: `Delete ${p.name}`, value: true, class: 'danger' }]);
     if (!ok) return;
@@ -184,8 +184,8 @@ export async function manageProfilesView(root, ctx, onChange, startAdding = fals
         if (computer.checked !== !!p.computer_login) {
           body.computer_login = computer.checked;
           if (computer.checked && holder) {
-            const ok = await confirmDialog(`Move this computer's Claude sign-in to ${body.name.trim() || p.name}?`,
-              `${holder.name} stops using it and needs to connect their own Claude account in Settings. Only do this if the sign-in is yours.`,
+            const ok = await confirmDialog(`Move this computer's Claude and Google sign-ins to ${body.name.trim() || p.name}?`,
+              `${holder.name} stops using them and needs to connect their own Claude or Google account in Settings. Only do this if the sign-ins are yours.`,
               [{ label: 'Cancel', value: false }, { label: 'Move it', value: true, class: 'primary' }]);
             if (!ok) return;
           }
@@ -201,12 +201,12 @@ export async function manageProfilesView(root, ctx, onChange, startAdding = fals
     h('label', { class: 'field', for: `edit-name-${p.id}` }, 'Name', name),
     h('fieldset', { class: 'swatches' }, h('legend', {}, 'Colour'), swatches),
     h('label', { class: 'check', for: `edit-computer-${p.id}` }, computer,
-      h('span', {}, h('strong', {}, 'Use the Claude sign-in already set up on this computer'), h('br'),
+      h('span', {}, h('strong', {}, 'Use the Claude and Google sign-ins already set up on this computer'), h('br'),
         h('small', { class: 'muted' }, p.computer_login
-          ? 'Only for the person this sign-in belongs to. If you turn it off, this profile connects its own Claude account in Settings.'
+          ? 'Only for the person this sign-in belongs to. If you turn it off, this profile connects its own Claude or Google account in Settings.'
           : holder
-            ? `${holder.name} uses it now. Turning it on here moves it from ${holder.name}, who then connects their own Claude account.`
-            : 'Only for the person this sign-in belongs to. Everyone else connects their own Claude account in Settings.'))),
+            ? `${holder.name} uses it now. Turning it on here moves it from ${holder.name}, who then connects their own Claude or Google account.`
+            : 'Only for the person this sign-in belongs to. Everyone else connects their own Claude or Google account in Settings.'))),
     h('div', { class: 'row' },
       h('button', { class: 'primary', type: 'submit' }, 'Save'),
       h('button', { class: 'ghost', type: 'button', onclick: () => { editing = null; render(); } }, 'Cancel')));
@@ -219,7 +219,7 @@ export async function manageProfilesView(root, ctx, onChange, startAdding = fals
       h('div', { class: 'profile-row-text' },
         h('div', { class: 'row tight' }, h('strong', {}, p.name),
           isCurrent ? h('span', { class: 'badge brand' }, 'Practising now') : null,
-          h('span', { class: 'badge' }, p.computer_login ? 'This computer\'s Claude sign-in' : 'Own Claude account')),
+          h('span', { class: 'badge' }, p.computer_login ? 'This computer\'s sign-ins' : 'Own accounts')),
         h('small', { class: 'muted' }, profileLine(p))),
       editing === p.id ? null : h('div', { class: 'row profile-row-actions' },
         isCurrent ? null : h('button', { class: 'small', onclick: () => switchTo(p) }, icon('swap'), 'Switch to'),
