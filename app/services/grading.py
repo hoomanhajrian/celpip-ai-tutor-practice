@@ -284,3 +284,18 @@ def grade_speaking(job, attempt_id: int) -> dict:
         {"listenability_basis": "transcript + timing metrics + recognizer confidence (no audio judgement)"}, usages,
     )
     return {"attempt_id": attempt_id}
+
+
+def restart(attempt_id: int) -> str:
+    """Grade a Writing or Speaking answer again (Re-grade, or a retry after a failed grading). Returns the job id."""
+    from . import jobs
+
+    attempt = db.query_one("SELECT * FROM attempts WHERE id=?", (attempt_id,))
+    if not attempt or attempt["section"] not in ("writing", "speaking"):
+        raise KeyError(attempt_id)
+    if attempt["status"] == "pending":
+        raise ValueError("Already grading.")
+    db.execute("DELETE FROM mistakes WHERE attempt_id=?", (attempt_id,))
+    db.execute("UPDATE attempts SET status='pending', error=NULL WHERE id=?", (attempt_id,))
+    fn = grade_writing if attempt["section"] == "writing" else grade_speaking
+    return jobs.start(f"grade-{attempt['section']}", fn, attempt_id)

@@ -134,15 +134,12 @@ def get_attempt(attempt_id: int):
 
 @router.post("/attempts/{attempt_id}/regrade")
 def regrade(attempt_id: int):
-    attempt = db.query_one("SELECT * FROM attempts WHERE id=?", (attempt_id,))
-    if not attempt or attempt["section"] not in ("writing", "speaking"):
-        raise HTTPException(404, "Attempt not found")
-    if attempt["status"] == "pending":
-        raise HTTPException(409, "Already grading.")
-    db.execute("DELETE FROM mistakes WHERE attempt_id=?", (attempt_id,))
-    db.execute("UPDATE attempts SET status='pending', error=NULL WHERE id=?", (attempt_id,))
-    fn = grading.grade_writing if attempt["section"] == "writing" else grading.grade_speaking
-    return {"attempt_id": attempt_id, "job_id": jobs.start(f"grade-{attempt['section']}", fn, attempt_id)}
+    try:
+        return {"attempt_id": attempt_id, "job_id": grading.restart(attempt_id)}
+    except KeyError:
+        raise HTTPException(404, "Attempt not found") from None
+    except ValueError as e:
+        raise HTTPException(409, str(e)) from None
 
 
 @router.delete("/attempts/{attempt_id}")

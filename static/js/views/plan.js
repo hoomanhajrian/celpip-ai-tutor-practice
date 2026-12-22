@@ -107,7 +107,7 @@ function setupCard(data, { onDone, onCancel }) {
       h('div', { class: 'seg-group', role: 'group', 'aria-labelledby': 'per-week-label' }, weekBtns),
       hours),
     preview,
-    h('small', { class: 'muted' }, `Claude writes the 20 parts of each test ahead of time and grades your Writing and Speaking. With background preparation on, the app keeps the next ${data.bank.ahead} tests ready.`),
+    h('small', { class: 'muted' }, `Before a test starts, the app writes all 20 parts, so the test runs without waiting; it grades your Writing and Speaking in the background while you go on. With background preparation on, the app keeps the next ${data.bank.ahead} tests ready ahead of time.`),
     h('div', { class: 'row' }, createBtn, onCancel ? h('button', { type: 'button', class: 'ghost', onclick: onCancel }, 'Cancel') : null));
 }
 
@@ -260,31 +260,33 @@ function resultCard(s, r, target) {
     note = r.total != null ? `${r.correct} of ${r.total} correct · approximate level` : `Average of ${r.parts} tasks`;
   } else {
     main = h('div', { class: 'big-level muted' }, '—');
-    note = r.submitted === 0 ? 'Not taken yet' : r.submitted < r.parts ? `${r.submitted} of ${r.parts} taken`
-      : `Claude is grading: ${r.graded} of ${r.parts} done`;
+    note = r.failed ? `${r.failed} part${r.failed === 1 ? '' : 's'} couldn't be graded`
+      : r.submitted < r.parts ? `${r.submitted} of ${r.parts} taken` : `Grading: ${r.graded} of ${r.parts} done`;
   }
   return h('div', { class: `card stack result-card sec-${s}` },
     h('div', { class: 'card-head' }, iconChip(s), h('h3', {}, SECTION[s])), main, h('small', { class: 'muted' }, note));
 }
 
-function partRow(item, ctx, target) {
+// One part of a test. Before the whole test is taken, no scores: just whether it's ready or taken.
+function partRow(item, ctx, target, revealed) {
   let status;
   let actions = [];
-  if (item.done) {
+  if (item.grading_failed) {
+    status = h('span', { class: 'badge bad', title: item.attempt_error || '' }, item.retake ? 'No speech heard' : 'Couldn\'t grade');
+    actions = item.retake ? [h('a', { class: 'btn small', href: `#/task/${item.task_id}` }, 'Record again')] : [];
+  } else if (item.done && revealed) {
     status = h('span', { class: `badge ${levelClass(item.level, target)}` },
       item.total != null ? `${item.correct}/${item.total}` : `Level ${item.level}`);
     actions = [h('a', { class: 'btn small', href: `#/attempt/${item.attempt_id}` }, 'Review')];
   } else if (item.submitted) {
-    status = h('span', { class: 'badge warn' }, 'Grading…');
-    actions = [h('a', { class: 'btn small ghost', href: `#/attempt/${item.attempt_id}` }, 'View')];
+    status = revealed ? h('span', { class: 'badge warn' }, 'Grading…') : h('span', { class: 'badge good' }, 'Taken ✓');
   } else if (item.task_status === 'ready') {
     status = h('span', { class: 'badge brand' }, 'Ready');
-    actions = [h('button', { class: 'small', onclick: () => openPlanItem(item, ctx) }, 'Do this part only')];
+    actions = [h('button', { class: 'small ghost', onclick: () => openPlanItem(item, ctx) }, 'Do this part only')];
   } else if (item.task_status === 'generating') {
-    status = h('span', { class: 'badge' }, 'Preparing…');
+    status = h('span', { class: 'badge' }, 'Being written…');
   } else {
-    status = h('span', { class: 'badge' }, 'Not prepared');
-    actions = [h('button', { class: 'small', onclick: () => openPlanItem(item, ctx) }, 'Prepare now')];
+    status = h('span', { class: 'badge' }, 'Not written yet');
   }
   return h('div', { class: `plan-item sec-${item.section}` },
     h('div', { class: 'meta' }, h('span', {}, item.name),
@@ -292,34 +294,124 @@ function partRow(item, ctx, target) {
     h('div', { class: 'row' }, status, ...actions));
 }
 
+// Before and during the test: get it ready, start, continue.
+function readyCard(t, ctx, rerender) {
+  const prep = t.preparing;
+  const running = prep?.status === 'running';
+  const allReady = t.ready === t.parts;
+  const started = t.status === 'in_progress';
+  const go = (opts) => async (e) => { e.target.disabled = true; try { await startTest(t.n, ctx, opts); } finally { e.target.disabled = false; rerender(); } };
+  const firstReady = t.items.find((i) => !i.submitted)?.task_status === 'ready';
+  const startNow = firstReady ? h('button', { class: 'ghost', onclick: go({ now: true }) }, 'Start now anyway') : null;
+
+  let title;
+  let body;
+  let buttons;
+  if (started) {
+    title = `${t.submitted} of ${t.parts} parts taken`;
+    body = [bar(t.submitted, t.parts, 'good'),
+      running && !allReady ? h('small', { class: 'muted' }, `Writing the remaining parts ahead of you: ${t.ready} of ${t.parts} ready.`) : null,
+      h('small', { class: 'muted' }, 'Your scores appear when you\'ve taken all the parts, like the real test.')];
+    buttons = [h('button', { class: 'primary', onclick: go({ now: true }) }, `Continue Test ${t.n}`)];
+  } else if (allReady) {
+    title = `Test ${t.n} is ready`;
+    body = [h('p', {}, 'All four sections, about 3 hours. Each part opens as soon as you submit the one before. Writing and Speaking are graded in the background while you go on, and your scores come together at the end, like the real test.')];
+    buttons = [h('button', { class: 'primary', onclick: go({ now: true }) }, `Start Test ${t.n}`)];
+  } else if (running) {
+    title = `Getting Test ${t.n} ready`;
+    body = [bar(t.ready, t.parts, ''),
+      h('p', {}, h('strong', {}, `${t.ready} of ${t.parts} parts written. `), 'The app writes the whole test first, so it runs without waiting.'),
+      h('small', { class: 'muted' }, 'This usually takes 5 to 15 minutes; Listening takes longest because its audio is made on this computer. You can leave this page: the parts keep being written.')];
+    buttons = [startNow];
+  } else {
+    title = `Get Test ${t.n} ready`;
+    body = [
+      prep?.status === 'failed' ? h('div', { class: 'card warn tight' }, h('strong', {}, 'Preparation stopped: '), prep.error || 'unknown problem') : null,
+      h('p', {}, `The app writes all ${t.parts} parts before you start (usually 5 to 15 minutes), so the test then runs part after part without waiting, like the real one.`),
+      t.ready ? h('small', { class: 'muted' }, `${t.ready} of ${t.parts} parts are already written.`) : null];
+    buttons = [h('button', { class: 'primary', onclick: go() }, prep?.status === 'failed' ? 'Try again' : `Get Test ${t.n} ready`), startNow];
+  }
+  return h('div', { class: 'card hero stack' }, h('h2', {}, title), body, h('div', { class: 'row' }, buttons));
+}
+
+// After the last part: scoring in the background, then the score report.
+function scoringCard(t, rerender) {
+  const failed = t.items.filter((i) => i.grading_failed && !i.retake);
+  const retake = t.items.filter((i) => i.retake);
+  const retry = async (e) => {
+    e.target.disabled = true;
+    try { await api.post(`/api/plan/tests/${t.n}/retry-grading`); toast('Grading again…'); } catch (err) { toast(err.message, 'error'); }
+    rerender();
+  };
+  return h('div', { class: 'card hero stack' },
+    h('h2', {}, `Test ${t.n} complete: scoring your answers`),
+    bar(t.graded, t.parts, 'good'),
+    h('p', {}, h('strong', {}, `${t.graded} of ${t.parts} parts scored. `),
+      'Listening and Reading are scored straight away; Writing and Speaking are being graded in the background. Your score report appears here when they\'re done. You can leave this page.'),
+    failed.length ? h('div', { class: 'card warn tight stack' },
+      h('div', {}, h('strong', {}, `${failed.length} part${failed.length === 1 ? '' : 's'} couldn't be graded`),
+        failed[0].attempt_error ? `: ${failed[0].attempt_error}` : '.'),
+      h('div', { class: 'row' }, h('button', { class: 'small primary', onclick: retry }, 'Grade them again'))) : null,
+    retake.length ? h('div', { class: 'card warn tight' },
+      `No speech was heard in ${retake.map((i) => i.name).join(', ')}. Record ${retake.length === 1 ? 'it' : 'them'} again (below) to complete your score.`) : null);
+}
+
+function reportCard(t) {
+  const levels = ORDER.map((s) => [s, t.sections[s].level]).filter(([, l]) => l != null);
+  const lowest = levels.reduce((a, b) => (b[1] < a[1] ? b : a), levels[0]);
+  const met = levels.filter(([, l]) => l >= t.target).length;
+  const nextN = t.n < t.total_tests ? t.n + 1 : null;
+  return h('div', { class: 'card hero stack' },
+    h('h2', {}, `Your score report: Test ${t.n}`),
+    h('div', { class: 'grid four' }, ORDER.map((s) => resultCard(s, t.sections[s], t.target))),
+    lowest ? h('p', {}, h('strong', {}, `Target level ${t.target}: reached in ${met} of 4 skills. `),
+      met < 4 ? `Your lowest skill is ${SECTION[lowest[0]]} (level ${lowest[1]}): practise it most before your next test.` : 'Well done: keep it steady.') : null,
+    h('small', { class: 'muted' }, 'Levels are estimates, not official CELPIP scores. Review each part below.'),
+    nextN ? h('div', { class: 'row' }, h('button', {
+      class: 'primary',
+      onclick: async () => {
+        try { await api.post(`/api/plan/tests/${nextN}/prepare`); location.hash = `#/plan/test/${nextN}`; } catch (e) { toast(e.message, 'error'); }
+      },
+    }, `Get Test ${nextN} ready`)) : null);
+}
+
 export async function planTestView(root, ctx, n) {
   const box = h('div', { class: 'stack' });
   root.append(box);
+  let retried = false;
+
+  async function load() {
+    const t = await api.get(`/api/plan/tests/${n}`);
+    render(t);
+    // Grading interrupted by a restart of the app: grade those again, once, without asking.
+    if (!retried && t.status === 'grading' && t.items.some((i) => i.grading_failed && /restarted/i.test(i.attempt_error || ''))) {
+      retried = true;
+      api.post(`/api/plan/tests/${n}/retry-grading`).catch(() => {});
+    }
+    return t;
+  }
 
   function render(t) {
-    const title = t.status === 'done' ? 'Your results'
-      : t.status === 'grading' ? 'Claude is grading your Writing and Speaking…'
-        : t.status === 'in_progress' ? `${t.submitted} of ${t.parts} parts taken` : 'Not started yet';
+    const revealed = t.status === 'grading' || t.status === 'done';
+    const rerender = () => load().catch(() => {});
+    const top = t.status === 'done' ? reportCard(t) : t.status === 'grading' ? scoringCard(t, rerender) : readyCard(t, ctx, rerender);
     setChildren(box,
       h('a', { href: '#/plan' }, '← Study plan'),
       pageHead(`Test ${t.n} of ${t.total_tests}`, `Planned for ${fmtLongDay(t.date)}. All four sections in official order: ${t.parts} parts, about 3 hours.`, 'plan'),
-      h('div', { class: 'card hero stack' },
-        h('div', { class: 'row spread' }, h('h2', {}, title), h('small', { class: 'muted' }, `${t.graded} of ${t.parts} scored`)),
-        bar(t.submitted, t.parts, 'good'),
-        t.submitted < t.parts ? [
-          h('div', { class: 'row' }, startButton(t, ctx)),
-          h('small', { class: 'muted' }, 'Each part opens as soon as you submit the one before, like the real test. Scores show here at the end, not between parts. You can stop between parts and continue later.'),
-        ] : null),
-      h('div', { class: 'grid four' }, ORDER.map((s) => resultCard(s, t.sections[s], t.target))),
+      top,
+      t.status === 'grading' ? h('div', { class: 'grid four' }, ORDER.map((s) => resultCard(s, t.sections[s], t.target))) : null,
       ORDER.map((s) => h('div', { class: `card stack sec-${s}` },
         h('div', { class: 'card-head' }, iconChip(s), h('h2', {}, SECTION[s])),
-        t.items.filter((i) => i.section === s).map((i) => partRow(i, ctx, t.target)))));
+        t.items.filter((i) => i.section === s).map((i) => partRow(i, ctx, t.target, revealed)))));
   }
 
-  render(await api.get(`/api/plan/tests/${n}`));
-  const timer = setInterval(async () => {
+  let t = await load();
+  // Faster while parts are being written or graded.
+  const tick = async () => {
     if (!ctx.active) return;
-    try { render(await api.get(`/api/plan/tests/${n}`)); } catch { /* try again next time */ }
-  }, 10000);
-  ctx.onCleanup(() => clearInterval(timer));
+    try { t = await load(); } catch { /* try again next time */ }
+    if (ctx.active) timer = setTimeout(tick, t.preparing?.status === 'running' || t.status === 'grading' ? 3000 : 10000);
+  };
+  let timer = setTimeout(tick, t.preparing?.status === 'running' || t.status === 'grading' ? 3000 : 10000);
+  ctx.onCleanup(() => clearTimeout(timer));
 }

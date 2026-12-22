@@ -43,12 +43,22 @@ export async function openPlanItem(item, ctx) {
   }
 }
 
-// Start or continue test n at its first part not taken yet.
-export async function startTest(n, ctx) {
+// Start or continue test n at its first part not taken yet. A test that hasn't started is written in full
+// first (on the test's page, with its progress), so it then runs without waiting, like the real one;
+// { now: true } starts anyway, and the rest is written ahead of you.
+export async function startTest(n, ctx, { now = false } = {}) {
   try {
     const test = await api.get(`/api/plan/tests/${n}`);
     const next = test.items.find((i) => !i.submitted);
     if (!next) { location.hash = `#/plan/test/${n}`; return; }
+    if (test.ready < test.parts) {
+      await api.post(`/api/plan/tests/${n}/prepare`); // keeps writing the remaining parts in the background
+      if (!now && test.submitted === 0) {
+        if (location.hash !== `#/plan/test/${n}`) location.hash = `#/plan/test/${n}`;
+        else window.dispatchEvent(new HashChangeEvent('hashchange'));
+        return;
+      }
+    }
     testRun.set(n);
     await openPlanItem(next, ctx);
   } catch (e) { toast(e.message, 'error'); }
@@ -72,7 +82,7 @@ export async function nextPart(run, ctx) {
     const next = test.items.find((i) => !i.submitted);
     if (!next) {
       testRun.clear();
-      toast(`Test ${run.n} finished. Writing and Speaking scores appear as Claude finishes grading them.`, 'ok');
+      toast(`Test ${run.n} finished! Your score report appears as soon as your Writing and Speaking are graded.`, 'ok');
       location.hash = `#/plan/test/${run.n}`;
       return;
     }

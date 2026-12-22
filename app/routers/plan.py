@@ -56,6 +56,24 @@ def get_test(n: int):
         raise HTTPException(404, "There's no such test in your plan.") from None
 
 
+@router.post("/tests/{n}/prepare")
+def prepare_test(n: int):
+    """Write every part of test n that isn't ready yet, in the background, so the test runs without waiting."""
+    try:
+        return plan.prepare_test(n)
+    except KeyError:
+        raise HTTPException(404, "There's no such test in your plan.") from None
+
+
+@router.post("/tests/{n}/retry-grading")
+def retry_grading(n: int):
+    """Grade again the parts of test n whose grading failed."""
+    try:
+        return {"job_ids": plan.retry_grading(n)}
+    except KeyError:
+        raise HTTPException(404, "There's no such test in your plan.") from None
+
+
 @router.post("/items/{item_id}/prepare")
 def prepare(item_id: int):
     try:
