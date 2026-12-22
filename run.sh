@@ -30,6 +30,12 @@ if ! command -v claude >/dev/null 2>&1 && ! command -v agy >/dev/null 2>&1 && ! 
    && ! grep -qE '^ANTHROPIC_API_KEY=.+' .env && [ -z "${ANTHROPIC_API_KEY:-}" ]; then
   echo "No AI is set up yet: run ./install.sh, or connect one in the app (Settings)."
 fi
+# The desktop launcher shows a copy of the icon named after its contents: refresh it when the icon changes.
+LAUNCHER="${XDG_DATA_HOME:-$HOME/.local/share}/applications/celpip-ai-tutor-practice.desktop"
+if [ -f "$LAUNCHER" ] && command -v sha256sum >/dev/null 2>&1 \
+   && ! grep -q "celpip-ai-tutor-practice-$(sha256sum static/icon.svg | cut -c1-10).svg" "$LAUNCHER"; then
+  bash scripts/install_launcher.sh >/dev/null 2>&1 || true
+fi
 if [ ! -d data/models/whisper ] || [ ! -d data/models/kokoro ]; then
   echo "The speech models aren't downloaded yet: the app shows a Download button (or run ./install.sh)."
 fi
