@@ -10,7 +10,8 @@ import re
 from .. import config, db, prompts
 from ..llm import claude
 from ..schemas import ListeningSet, ReadingSet, SolverResult, SpeakingTaskGen, WritingTaskGen
-from ..specs import LISTENING_PARTS, READING_PARTS, SPEAKING_TASKS, WRITING_TASKS, section_of, spec_for
+from ..specs import (LISTENING_PARTS, READING_PARTS, SECTION_KINDS, SPEAKING_TASKS, WRITING_TASKS, section_of,
+                     spec_for)
 from . import textutil, tts
 
 MIN_KEEP_FRACTION = 0.6
@@ -29,6 +30,27 @@ def _topic(section: str) -> tuple[str, str]:
         if r["seed"]:
             used[r["seed"]] = used.get(r["seed"], 0) + 1
     return prompts.topic_hint(_recent_titles(section), used)
+
+
+def least_practised_kind(section: str) -> str:
+    """The task type in this section you have had least of: attempts plus tasks you haven't tried yet.
+
+    Ties go to test order, so a new user works through Part 1, Part 2, ... in turn. The unscored
+    Speaking practice task is never picked.
+    """
+    kinds = [k for k in SECTION_KINDS[section] if k != "s0"]
+    load = dict.fromkeys(kinds, 0)
+    for r in db.query("SELECT kind, COUNT(*) n FROM attempts WHERE section=? GROUP BY kind", (section,)):
+        if r["kind"] in load:
+            load[r["kind"]] += r["n"]
+    for r in db.query(
+        "SELECT kind, COUNT(*) n FROM tasks t WHERE section=? AND status IN ('ready', 'generating') "
+        "AND NOT EXISTS (SELECT 1 FROM attempts a WHERE a.task_id=t.id) GROUP BY kind",
+        (section,),
+    ):
+        if r["kind"] in load:
+            load[r["kind"]] += r["n"]
+    return min(kinds, key=lambda k: (load[k], kinds.index(k)))
 
 
 def create_placeholder(kind: str) -> int:
@@ -65,7 +87,7 @@ def run_generation(job, kind: str, task_id: int) -> dict:
 
 def _gen_writing(job, kind: str, task_id: int) -> None:
     spec = WRITING_TASKS[kind]
-    job.progress(0.1, "Claude is writing a new task…")
+    job.progress(0.1, f"{claude.provider_name()} is writing a new task…")
     seed, hint = _topic("writing")
     user = f"Create one {spec['name']} task.\n{hint}"
     task, _ = claude.generate(
@@ -81,7 +103,7 @@ def _gen_writing(job, kind: str, task_id: int) -> None:
 
 def _gen_speaking(job, kind: str, task_id: int) -> None:
     spec = SPEAKING_TASKS[kind]
-    job.progress(0.1, "Claude is writing a new task…")
+    job.progress(0.1, f"{claude.provider_name()} is writing a new task…")
     seed, hint = _topic("speaking")
     user = f"Create one {spec['name']} task.\n{hint}"
     task, _ = claude.generate(
@@ -90,7 +112,7 @@ def _gen_speaking(job, kind: str, task_id: int) -> None:
     )
     payload = task.model_dump()
     if spec["image"] and config.get("scene_illustrations") and task.scene_description:
-        job.progress(0.45, "Claude is drawing the picture…")
+        job.progress(0.45, f"{claude.provider_name()} is drawing the picture…")
         try:
             payload["image"] = _draw_scene(task_id, task.scene_description)
         except claude.LLMError as e:
@@ -110,7 +132,7 @@ _SVG_DANGEROUS = [
 def sanitize_svg(text: str) -> str:
     start, end = text.find("<svg"), text.rfind("</svg>")
     if start == -1 or end == -1:
-        raise claude.LLMError("Claude did not return a valid picture.")
+        raise claude.LLMError(f"{claude.provider_name()} did not return a valid picture.")
     svg = text[start:end + len("</svg>")]
     for pattern, repl in _SVG_DANGEROUS:
         svg = pattern.sub(repl, svg)
@@ -125,7 +147,7 @@ def _draw_scene(task_id: int, description: str) -> str:
         effort=config.get("claude_effort_light"), purpose="draw-scene", max_tokens=32000,
     )
     name = f"task_{task_id}.svg"
-    (db.IMAGE_DIR / name).write_text(sanitize_svg(text), encoding="utf-8")
+    (db.image_dir() / name).write_text(sanitize_svg(text), encoding="utf-8")
     return name
 
 
@@ -269,7 +291,7 @@ def _gen_objective(job, section: str, kind: str, task_id: int) -> None:
     system = prompts.reading_system(kind) if section == "reading" else prompts.listening_system(kind)
     effort = config.get("claude_effort_generation")
 
-    job.progress(0.05, f"Claude is writing {spec['name']}…")
+    job.progress(0.05, f"{claude.provider_name()} is writing {spec['name']}…")
     seed, hint = _topic(section)
     user = f"Create one complete set for {spec['name']}.\n{hint}"
     s, _ = claude.generate(schema, system, user, effort=effort, purpose=f"generate-{section}", max_tokens=32000)

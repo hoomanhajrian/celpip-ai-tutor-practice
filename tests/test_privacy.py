@@ -18,8 +18,8 @@ def test_own_pages_and_api_work():
     r = c.post("/api/plan/reset", headers={"origin": OWN_ORIGIN, "sec-fetch-site": "same-origin"})
     assert r.status_code == 200
     # localhost and IPv6 loopback work too
-    assert TestClient(app, base_url="http://localhost:8000", client=("127.0.0.1", 1)).get("/api/health").status_code == 200
-    assert TestClient(app, base_url="http://[::1]:8000", client=("::1", 1)).get("/api/health").status_code == 200
+    assert TestClient(app, base_url="http://localhost:8000", client=("127.0.0.1", 1)).get("/api/profiles").status_code == 200
+    assert TestClient(app, base_url="http://[::1]:8000", client=("::1", 1)).get("/api/profiles").status_code == 200
 
 
 @pytest.mark.parametrize("ip", ["192.168.1.20", "10.0.0.5", "203.0.113.9", "testclient"])

@@ -2,6 +2,7 @@ import { api } from '../api.js';
 import { levelChart } from '../chart.js';
 import { bar, h, levelClass } from '../dom.js';
 import { iconChip, pageHead } from '../icons.js';
+import { daysLeftText, fmtDay } from './plan.js';
 import { categoryLabel } from './result.js';
 import { healthWarnings } from './section.js';
 
@@ -43,15 +44,29 @@ export async function dashboardView(root) {
 }
 
 function planCard(plan) {
-  const day = plan.days.find((d) => d.day === plan.next_day);
-  if (!day) return h('div', { class: 'card hero row spread' }, h('strong', {}, '30-day plan complete 🎉'), h('a', { class: 'btn small', href: '#/plan' }, 'Open plan'));
-  const done = day.items.filter((i) => i.done).length;
+  if (!plan.configured) {
+    return h('div', { class: 'card hero row spread' },
+      h('div', { class: 'card-head' }, iconChip('plan'),
+        h('div', {}, h('h2', {}, 'Set up your study plan'),
+          h('small', { class: 'muted' }, 'Tell the app your test date, and it schedules full practice tests until then.'))),
+      h('a', { class: 'btn primary small', href: '#/plan' }, 'Set up'));
+  }
+  const next = plan.tests.find((t) => t.n === plan.next_test);
+  if (!next || plan.days_left < 0) {
+    return h('div', { class: 'card hero row spread' },
+      h('strong', {}, plan.days_left < 0 ? 'Your test date has passed. Plan for the next one?' : 'All practice tests taken 🎉'),
+      h('a', { class: 'btn small', href: '#/plan' }, 'Open plan'));
+  }
   return h('div', { class: 'card hero stack' },
     h('div', { class: 'row spread' },
-      h('div', { class: 'card-head' }, iconChip('plan'), h('h2', {}, `Today: Day ${day.day} of 30`)),
-      h('a', { class: 'btn primary small', href: '#/plan' }, done ? 'Continue' : 'Start')),
-    h('div', { class: 'row', style: { gap: '.4rem' } }, day.items.map((i) => h('span', { class: `badge brand sec-${i.section}` },
-      `${i.done ? '✓ ' : ''}${i.name.replace(/^(Task|Part) \d+: /, '')}`))),
-    h('small', { class: 'muted' }, `${done} of 5 done`),
-    h('small', { class: 'muted' }, `Practice bank: ${plan.bank.ready} of ${plan.bank.total} tasks ready${plan.bank.autofill ? '' : ' (background preparation is off)'}`));
+      h('div', { class: 'card-head' }, iconChip('plan'), h('h2', {}, `Next: Test ${next.n} of ${plan.total_tests}`)),
+      h('a', { class: 'btn primary small', href: `#/plan/test/${next.n}` }, next.status === 'in_progress' ? 'Continue' : 'Start')),
+    h('div', { class: 'row', style: { gap: '.4rem' } }, ORDER.map(([s, name]) => {
+      const r = next.sections[s];
+      return h('span', { class: `badge brand sec-${s}` }, `${name} ${r.submitted}/${r.parts}`);
+    })),
+    h('small', { class: 'muted' }, `Planned for ${fmtDay(next.date)} · ${daysLeftText(plan.days_left)}`),
+    h('small', { class: 'muted' }, plan.bank.total
+      ? `Practice bank: ${plan.bank.ready} of ${plan.bank.total} parts ready for the next tests${plan.bank.autofill ? '' : ' (background preparation is off)'}`
+      : 'Practice bank: nothing left to prepare'));
 }

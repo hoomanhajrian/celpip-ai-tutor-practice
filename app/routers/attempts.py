@@ -60,7 +60,7 @@ async def submit_speaking(task_id: int = Form(...), audio: UploadFile = File(...
         (task["id"], "speaking", task["kind"], db.dumps({"choice": choice.strip()} if choice.strip() else {}), "pending", db.now()),
     )
     rel = f"audio/speaking/attempt_{attempt_id}.{ext}"
-    path = db.DATA_DIR / rel
+    path = db.home() / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data)
     db.execute("UPDATE attempts SET audio_path=? WHERE id=?", (rel, attempt_id))
@@ -150,7 +150,7 @@ def delete_attempt(attempt_id: int):
     if not attempt:
         raise HTTPException(404, "Attempt not found")
     if attempt.get("audio_path"):
-        (db.DATA_DIR / attempt["audio_path"]).unlink(missing_ok=True)
+        (db.home() / attempt["audio_path"]).unlink(missing_ok=True)
     db.execute("DELETE FROM attempts WHERE id=?", (attempt_id,))
     return {"ok": True}
 

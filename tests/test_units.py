@@ -189,8 +189,8 @@ def test_missing_credentials_become_friendly_error(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))            # no `ant auth login` profile
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:9")  # never reach the real API
-    monkeypatch.setattr(claude, "_client", None)
+    monkeypatch.setattr(claude, "_clients", {})
     with pytest.raises(claude.LLMError) as err:
         claude.generate(DrillCheck, "s", "u", effort="low", purpose="test", max_tokens=100)
     assert "ANTHROPIC_API_KEY" in str(err.value) or "reach the Claude API" in str(err.value)
-    monkeypatch.setattr(claude, "_client", None)
+    monkeypatch.setattr(claude, "_clients", {})

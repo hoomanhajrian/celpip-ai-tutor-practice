@@ -12,6 +12,13 @@ const PATHS = {
   play: ['M7 4.5v15l12-7.5z'],
   pause: ['M8 5v14', 'M16 5v14'],
   reset: ['M3 12a9 9 0 1 0 2.64-6.36L3 8', 'M3 3v5h5'],
+  generate: ['M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z', 'M19 15l.7 2.3L22 18l-2.3.7L19 21l-.7-2.3L16 18l2.3-.7z'],
+  users: ['M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2', 'M9 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8z', 'M22 21v-2a4 4 0 0 0-3-3.87', 'M16 3.13a4 4 0 0 1 0 7.75'],
+  plus: ['M12 5v14', 'M5 12h14'],
+  edit: ['M17 3a2.85 2.85 0 0 1 4 4L7.5 20.5 2 22l1.5-5.5z', 'm15 5 4 4'],
+  trash: ['M3 6h18', 'M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2', 'M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6'],
+  swap: ['M16 3l4 4-4 4', 'M20 7H4', 'M8 21l-4-4 4-4', 'M4 17h16'],
+  chevron: ['m6 9 6 6 6-6'],
   guide: ['M9 18h6', 'M10 22h4', 'M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.3 1 2.3h6c0-1 .4-1.8 1-2.3A7 7 0 0 0 12 2z'],
 };
 
@@ -25,9 +32,10 @@ export function iconChip(name) {
   return h('span', { class: 'icon-chip' }, icon(name));
 }
 
-// Page title with an optional icon and a short description.
-export function pageHead(title, subtitle, iconName = null) {
+// Page title with an optional icon, a short description and optional buttons on the right.
+export function pageHead(title, subtitle, iconName = null, ...actions) {
   return h('div', { class: 'page-head' },
     iconName ? iconChip(iconName) : null,
-    h('div', {}, h('h1', {}, title), subtitle ? h('p', { class: 'muted' }, subtitle) : null));
+    h('div', { class: 'page-head-text' }, h('h1', {}, title), subtitle ? h('p', { class: 'muted' }, subtitle) : null),
+    actions.length ? h('div', { class: 'page-head-actions' }, ...actions) : null);
 }

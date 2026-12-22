@@ -74,10 +74,11 @@ export function paragraphs(text) {
   return String(text || '').split(/\n\s*\n/).filter((p) => p.trim()).map((p) => h('p', { class: 'prompt-box' }, p.trim()));
 }
 
-export function overlay(title, message = '') {
+export function overlay(title, message = '', detail = null) {
   const msg = h('p', { class: 'muted' }, message);
   const bar_ = h('div', { class: 'bar' }, h('i', { style: { width: '3%' } }));
-  const el = h('div', { class: 'overlay' }, h('div', { class: 'card stack' }, h('div', { class: 'spinner' }), h('h2', {}, title), msg, bar_));
+  const el = h('div', { class: 'overlay' }, h('div', { class: 'card stack' }, h('div', { class: 'spinner' }), h('h2', {}, title),
+    detail ? h('strong', { class: 'overlay-detail' }, detail) : null, msg, bar_));
   document.body.append(el);
   return {
     update(text, fraction) {

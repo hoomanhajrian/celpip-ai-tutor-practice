@@ -17,15 +17,53 @@ const AUTH_MODES = [
 const BACKENDS = [
   ['api', 'Claude API (Console credits or API key)'],
   ['claude_code', 'Claude Code: my Claude subscription (personal use only)'],
+  ['antigravity', 'Gemini through Google Antigravity: my Google account'],
 ];
 
+const GOOGLE_DATA_NOTE = 'Google\'s Antigravity terms let Google use what you send (your answers and transcripts) to improve its products and models, and people at Google may review it. You can turn this off in Antigravity\'s settings (the Enable Telemetry setting).';
+
+function antigravityStatus(ag) {
+  const code = (t) => h('code', {}, t);
+  if (ag.ready) {
+    return [`Antigravity CLI ${ag.version || ''}, signed in with your Google account ✓`,
+      ['Grading and generation use your Google plan\'s Antigravity quota (no per-call charge). Personal use only: Google doesn\'t allow sharing one person\'s plan. ', GOOGLE_DATA_NOTE]];
+  }
+  if (ag.allowed === false) return ['not available in this profile', [ag.problem]];
+  if (!ag.found) {
+    return ['the Antigravity CLI isn\'t installed', ['In a terminal, run ', code(ag.install_command), ', then ', code(ag.login_command),
+      ' and sign in with your Google account. Then press Test connection.']];
+  }
+  if (!ag.logged_in) {
+    return ['the Antigravity CLI isn\'t signed in', ['In a terminal, run ', code(ag.login_command), ' and sign in with your Google account. Then press Test connection.']];
+  }
+  return ['not ready', [ag.problem]];
+}
+
 function claudeCodeStatus(cc) {
+  const code = (t) => h('code', {}, t);
   if (cc.ready) {
     const plan = cc.subscription ? `your ${cc.subscription[0].toUpperCase()}${cc.subscription.slice(1)} plan` : 'your Claude plan';
     return [`Claude Code ${cc.version}, signed in with ${plan} ✓`,
-      ['Grading and generation count against your plan\'s usage limits (no per-call charge). Personal use only: don\'t share the app in this mode.']];
+      [cc.own_login ? 'This profile uses its own Claude account. ' : '',
+        'Grading and generation count against that plan\'s usage limits (no per-call charge). Personal use only: each person needs their own Claude account.']];
+  }
+  if (cc.found && cc.version_ok && !cc.logged_in && cc.own_login) {
+    return ['Claude Code isn\'t signed in for this profile yet', [
+      'This profile signs in with its own Claude account. In a terminal, run ', code(cc.login_command),
+      ', type ', code('/login'), ' and sign in with your own Claude account. Then press Test connection.']];
   }
   return ['Claude Code not ready', [cc.problem]];
+}
+
+function profileCard(health) {
+  const p = health.profile;
+  return h('div', { class: 'card stack' },
+    h('div', { class: 'row spread' }, h('h2', {}, `Profile: ${p.name}`),
+      h('div', { class: 'row' }, h('a', { class: 'btn small', href: '#/profiles' }, 'Switch profile'),
+        h('a', { class: 'btn small', href: '#/profiles/manage' }, 'Manage profiles'))),
+    h('small', { class: 'muted' }, p.computer_login
+      ? 'This profile uses the Claude sign-in already set up on this computer. Other profiles each connect their own Claude account.'
+      : 'This profile uses its own Claude account, never the one already set up on this computer. Connect it below: Claude Code with your Claude subscription, or the Claude API.'));
 }
 
 function claudeStatus(health) {
@@ -33,23 +71,25 @@ function claudeStatus(health) {
   const code = (t) => h('code', {}, t);
   let line;
   let tip = null;
-  if (health.claude_backend === 'claude_code') {
+  if (health.claude_backend === 'antigravity') {
+    [line, tip] = antigravityStatus(health.antigravity);
+  } else if (health.claude_backend === 'claude_code') {
     [line, tip] = claudeCodeStatus(health.claude_code);
   } else if (a.method === 'signin') {
-    line = `signed in with ant auth login (profile "${a.profile}") ✓`;
+    line = `signed in with ant auth login (ant profile "${a.profile}") ✓`;
     if (a.key_in_env) tip = ['An ANTHROPIC_API_KEY is also in .env (or your shell) but isn\'t used. For safety you can delete it.'];
   } else if (a.method === 'api_key') {
     line = 'using ANTHROPIC_API_KEY from .env ✓';
     tip = a.mode === 'auto'
-      ? ['Safer: run ', code('ant auth login'), ' in a terminal. The app switches to the sign-in by itself; then delete the key from .env.']
-      : ['Safer: run ', code('ant auth login'), ' in a terminal, set Sign-in below to "Sign-in first", then delete the key from .env.'];
+      ? ['Safer: run ', code(health.ant_login_command), ' in a terminal. The app switches to the sign-in by itself; then delete the key from .env.']
+      : ['Safer: run ', code(health.ant_login_command), ' in a terminal, set Sign-in below to "Sign-in first", then delete the key from .env.'];
   } else if (a.method === 'auth_token') {
     line = 'using ANTHROPIC_AUTH_TOKEN from the environment ✓';
   } else {
     line = 'not connected';
     tip = a.mode === 'api_key'
       ? ['Add ANTHROPIC_API_KEY to .env and restart the app.']
-      : ['In a terminal, run ', code('ant auth login'), ' and approve in the browser. No restart needed.'];
+      : ['In a terminal, run ', code(health.ant_login_command), ' and approve in the browser. No restart needed.'];
   }
 
   const result = h('small', { class: 'muted' });
@@ -58,15 +98,17 @@ function claudeStatus(health) {
     result.textContent = 'Testing…';
     try {
       const { models, backend } = await api.get('/api/models');
-      result.textContent = backend === 'claude_code'
-        ? 'Claude Code is installed and signed in ✓. This check uses none of your allowance.'
-        : `Connected ✓ (${models.length} models available). This check is free.`;
+      result.textContent = backend === 'antigravity'
+        ? `Antigravity is installed and signed in ✓ (${models.length} models for your account). This check uses none of your quota.`
+        : backend === 'claude_code'
+          ? 'Claude Code is installed and signed in ✓. This check uses none of your allowance.'
+          : `Connected ✓ (${models.length} models available). This check is free.`;
     } catch (err) {
       result.textContent = err.message;
     } finally { e.target.disabled = false; }
   }
   return h('div', { class: 'stack' },
-    h('p', {}, `Claude: ${line}`),
+    h('p', {}, `${health.claude_backend === 'antigravity' ? 'Gemini' : 'Claude'}: ${line}`),
     tip ? h('small', { class: 'muted' }, tip) : null,
     h('div', { class: 'row' }, h('button', { class: 'ghost small', onclick: test }, 'Test connection'), result));
 }
@@ -90,7 +132,23 @@ export async function settingsView(root) {
   const number = (key, attrs) => h('input', { type: 'number', value: settings[key], ...attrs, onchange: (e) => { form[key] = Number(e.target.value); } });
 
   const modelSel = select('claude_model', [[settings.claude_model, settings.claude_model]]);
-  const loadModels = () => api.get('/api/models').then(({ models }) => {
+  const agyModelSel = select('agy_model', [['', 'Your account\'s default model'], ...(settings.agy_model ? [[settings.agy_model, settings.agy_model]] : [])]);
+  const backendSel = select('claude_backend', BACKENDS);
+  if (!health.antigravity_allowed) {
+    const opt = backendSel.querySelector('option[value=antigravity]');
+    opt.textContent += ' (not in this profile)';
+    opt.disabled = settings.claude_backend !== 'antigravity';
+  }
+  const chosenBackend = () => form.claude_backend || settings.claude_backend;
+  const loadModels = () => api.get('/api/models').then(({ models, names, backend }) => {
+    if (backend === 'antigravity') {
+      const current = form.agy_model ?? settings.agy_model;
+      const ids = Array.from(new Set([...(current ? [current] : []), ...models]));
+      agyModelSel.replaceChildren(h('option', { value: '' }, 'Your account\'s default model'),
+        ...ids.map((m) => h('option', { value: m }, names?.[m] ? `${names[m]} · ${m}` : m)));
+      agyModelSel.value = current;
+      return;
+    }
     const current = form.claude_model || settings.claude_model;
     const all = Array.from(new Set([current, ...models]));
     modelSel.replaceChildren(...all.map((m) => h('option', { value: m }, m)));
@@ -107,31 +165,52 @@ export async function settingsView(root) {
         statusBox.replaceChildren(claudeStatus(await api.get('/api/health')));
         loadModels();
       }
+      for (const k of Object.keys(form)) { settings[k] = form[k]; delete form[k]; }
     } catch (e) { toast(e.message, 'error'); }
   }
+
+  const claudeOnly = [
+    field('API sign-in', select('claude_auth', AUTH_MODES), 'Claude API backend only. Sign-in (ant auth login) keeps no key in this project: its tokens are short-lived, renew themselves, and ant auth logout revokes them.'),
+    field('Model', modelSel, 'Opus 5.5 is the default. Sonnet is cheaper; Haiku is cheapest but grades less reliably.'),
+    field('Effort when grading', select('claude_effort_grading', effortOpts), 'Higher effort means more careful grading but more cost and time. High is recommended.'),
+    field('Effort when generating tasks', select('claude_effort_generation', effortOpts)),
+    field('Effort for drills & pictures', select('claude_effort_light', effortOpts)),
+    check('claude_fallbacks', 'Refusal fallback', 'Claude API backend only. If Claude declines a request, the API automatically retries it on a fallback model.'),
+  ];
+  const agyOnly = [
+    field('Gemini model', agyModelSel, 'The models your Google plan includes (from agy models). The part after the name is the effort level: High is best for grading. Save, then Test connection, to refresh the list.'),
+    h('div', { class: 'card warn' }, h('strong', {}, 'Before you choose Gemini: '), GOOGLE_DATA_NOTE),
+  ];
+  const showBackendFields = () => {
+    const agy = chosenBackend() === 'antigravity';
+    claudeOnly.forEach((el) => { el.hidden = agy; });
+    agyOnly.forEach((el) => { el.hidden = !agy; });
+  };
+  backendSel.addEventListener('change', showBackendFields);
+  showBackendFields();
+  const aiCard = h('div', { class: 'card stack' },
+    h('h2', {}, 'Claude or Gemini'),
+    field('Backend', backendSel, 'Claude Code runs the official claude program signed in with your claude.ai plan; Gemini runs Google\'s official Antigravity CLI (agy) signed in with your Google account. Both are for your own use only and count against that plan\'s limits, with no per-call charge. The Claude API is billed per call.'),
+    ...claudeOnly, ...agyOnly,
+    check('scene_illustrations', 'Draw pictures for Speaking Tasks 3, 4 and 8', 'The AI draws an SVG picture (on the Claude API, ~$0.05–0.20 each). Off: the scene is described in words.'));
 
   const usageRow = (label, u) => h('tr', {}, h('td', {}, label), h('td', {}, u.calls), h('td', { class: 'mono' }, `${u.input_tokens.toLocaleString()} / ${u.output_tokens.toLocaleString()}`),
     h('td', { class: 'mono' }, u.cache_read_tokens.toLocaleString()), h('td', { class: 'mono' }, `$${u.cost_usd.toFixed(3)}`));
 
   root.append(h('div', { class: 'stack' },
     h('h1', {}, 'Settings'),
+    h('small', { class: 'muted' }, 'These settings belong to this profile.'),
+    profileCard(health),
     h('div', { class: 'card stack' },
       h('h2', {}, 'Status'),
       statusBox,
-      h('small', { class: 'muted' }, 'The app uses the Claude account signed in on this computer, and only you can open it: it refuses connections from other computers and from other websites.'),
+      h('small', { class: 'muted' }, health.profile.computer_login
+        ? 'The app uses the Claude or Google account signed in on this computer, and only this computer can open it: it refuses connections from other computers and from other websites.'
+        : 'The app uses this profile\'s own Claude account, and only this computer can open it: it refuses connections from other computers and from other websites.'),
       h('p', {}, `Whisper (${health.whisper_model}): ${health.whisper_ready ? 'downloaded ✓' : 'not downloaded'} · Kokoro voices: ${health.kokoro_ready ? 'downloaded ✓' : 'not downloaded'}`),
       !health.whisper_ready || !health.kokoro_ready ? h('small', { class: 'muted' }, 'Run python scripts/download_models.py once to fetch the local models.') : null),
     h('div', { class: 'grid two' },
-      h('div', { class: 'card stack' },
-        h('h2', {}, 'Claude'),
-        field('Backend', select('claude_backend', BACKENDS), 'Claude Code runs the official claude program signed in with your claude.ai plan, for your own use only. It counts against your plan\'s usage limits; Sonnet uses less of them than Opus.'),
-        field('API sign-in', select('claude_auth', AUTH_MODES), 'Claude API backend only. Sign-in (ant auth login) keeps no key in this project: its tokens are short-lived, renew themselves, and ant auth logout revokes them.'),
-        field('Model', modelSel, 'Opus 5.5 is the default. Sonnet is cheaper; Haiku is cheapest but grades less reliably.'),
-        field('Effort when grading', select('claude_effort_grading', effortOpts), 'Higher effort means more careful grading but more cost and time. High is recommended.'),
-        field('Effort when generating tasks', select('claude_effort_generation', effortOpts)),
-        field('Effort for drills & pictures', select('claude_effort_light', effortOpts)),
-        check('claude_fallbacks', 'Refusal fallback', 'Claude API backend only. If Claude declines a request, the API automatically retries it on a fallback model.'),
-        check('scene_illustrations', 'Draw pictures for Speaking Tasks 3, 4 and 8', 'Claude draws an SVG picture (~$0.05–0.20 each). Off: the scene is described in words.')),
+      aiCard,
       h('div', { class: 'card stack' },
         h('h2', {}, 'Grading precision'),
         check('precise_mode', 'Precise mode', 'Grades each answer several times independently and takes the median per dimension. Flags low confidence when passes disagree. Costs about N× more.'),
@@ -144,12 +223,12 @@ export async function settingsView(root) {
         field('Voice speed', number('tts_speed', { min: 0.7, max: 1.3, step: 0.05 })))),
     h('div', { class: 'row' }, h('button', { class: 'primary', onclick: save }, 'Save settings')),
     h('div', { class: 'card stack' },
-      h('h2', {}, 'Claude usage & cost'),
+      h('h2', {}, 'AI usage & cost'),
       h('table', { class: 'list' },
         h('thead', {}, h('tr', {}, h('th', {}, ''), h('th', {}, 'Calls'), h('th', {}, 'Tokens in / out'), h('th', {}, 'Cached reads'), h('th', {}, 'Est. cost'))),
         h('tbody', {}, usageRow('Today (UTC)', usage.today), usageRow('All time', usage.all_time))),
       usage.by_purpose.length ? h('small', { class: 'muted' }, usage.by_purpose.map((p) => `${p.purpose}: ${p.calls} calls, $${p.cost_usd}`).join(' · ')) : null,
-      usage.all_time.subscription_calls ? h('small', { class: 'muted' }, `${usage.all_time.subscription_calls} of these calls ran through Claude Code on your subscription: no API cost, but they count against your plan's usage limits.`) : null,
+      usage.all_time.subscription_calls ? h('small', { class: 'muted' }, `${usage.all_time.subscription_calls} of these calls ran on a subscription (Claude Code or Antigravity): no per-call cost, but they count against that plan's usage limits.`) : null,
       h('small', { class: 'muted' }, 'API costs are estimated from list prices; your Anthropic Console shows the exact bill.')),
     await calibrationCard(s)));
 }

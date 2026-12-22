@@ -1,5 +1,6 @@
 """Tiny background-job runner: a thread per job, progress stored in SQLite, polled by the UI."""
 
+import contextvars
 import logging
 import threading
 import traceback
@@ -48,7 +49,9 @@ def start(kind: str, fn: Callable[..., dict], *args) -> str:
                 (f"{type(e).__name__}: {e}", db.now(), job_id),
             )
 
-    threading.Thread(target=run, name=f"job-{kind}-{job_id}", daemon=True).start()
+    # The job runs for the profile that started it (its database, files and Claude account).
+    context = contextvars.copy_context()
+    threading.Thread(target=context.run, args=(run,), name=f"job-{kind}-{job_id}", daemon=True).start()
     return job_id
 
 

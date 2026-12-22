@@ -5,8 +5,11 @@ import time
 import pytest
 from helpers import local_client
 
+from app import db
 from app.llm import claude
 from app.main import app
+from app.services import generation
+from app.specs import section_of
 from app.schemas import (DimensionScore, Mistake, Passage, Question, ReadingSet, RequirementCheck, SolverAnswer,
                          SolverResult, WritingGrade, WritingTaskGen)
 
@@ -124,6 +127,69 @@ def test_llm_failure_marks_task_failed(monkeypatch):
     job = wait_job(r["job_id"])
     assert job["status"] == "failed" and "API key" in job["error"]
     assert client.get(f"/api/tasks/{r['task_id']}").json()["status"] == "failed"
+
+
+def _kind_load(kind):
+    """Attempts at this task type plus its tasks not tried yet (what the section-wide generate balances)."""
+    attempts = db.query_one("SELECT COUNT(*) n FROM attempts WHERE kind=?", (kind,))["n"]
+    untried = db.query_one("SELECT COUNT(*) n FROM tasks t WHERE kind=? AND status IN ('ready', 'generating') "
+                           "AND NOT EXISTS (SELECT 1 FROM attempts a WHERE a.task_id=t.id)", (kind,))["n"]
+    return attempts + untried
+
+
+def _add_ready_task(kind, n=1):
+    section = section_of(kind)
+    for _ in range(n):
+        db.execute("INSERT INTO tasks(section, kind, title, payload, status, created_at) VALUES(?,?,?,?,?,?)",
+                   (section, kind, f"Seeded {kind}", "{}", "ready", db.now()))
+
+
+def _level_out(kinds):
+    """Give every kind the same load, whatever earlier tests created."""
+    top = max(_kind_load(k) for k in kinds)
+    for k in kinds:
+        _add_ready_task(k, top - _kind_load(k))
+
+
+@pytest.fixture
+def fake_generation(monkeypatch):
+    def run_generation(job, kind, task_id):
+        db.execute("UPDATE tasks SET status='ready', title=? WHERE id=?", (f"Fake {kind}", task_id))
+        return {"task_id": task_id}
+    monkeypatch.setattr(generation, "run_generation", run_generation)
+
+
+def test_generate_for_a_section_picks_the_least_practised_type(fake_generation):
+    kinds = [f"l{i}" for i in range(1, 7)]
+    _level_out(kinds)
+    picked = []
+    for _ in kinds:
+        r = client.post("/api/tasks/generate", json={"section": "listening"})
+        assert r.status_code == 200
+        out = r.json()
+        assert out["section"] == "listening" and out["name"].startswith("Part ")
+        assert wait_job(out["job_id"])["status"] == "done"
+        picked.append(out["kind"])
+    assert picked == kinds  # ties go to test order, and each new task adds to its type's load
+
+    _add_ready_task("l1")
+    _add_ready_task("l2")
+    assert client.post("/api/tasks/generate", json={"section": "listening"}).json()["kind"] == "l3"
+
+
+def test_generate_for_speaking_never_picks_the_practice_task(fake_generation):
+    _level_out([f"s{i}" for i in range(1, 9)])
+    out = client.post("/api/tasks/generate", json={"section": "speaking"}).json()
+    assert out["kind"] == "s1"
+    wait_job(out["job_id"])
+
+
+def test_generate_needs_a_known_kind_or_section(fake_generation):
+    assert client.post("/api/tasks/generate", json={"section": "maths"}).status_code == 400
+    assert client.post("/api/tasks/generate", json={}).status_code == 400
+    out = client.post("/api/tasks/generate", json={"kind": "r2", "section": "listening"}).json()
+    assert out["kind"] == "r2" and out["section"] == "reading"  # an explicit kind wins
+    wait_job(out["job_id"])
 
 
 def test_security_headers():

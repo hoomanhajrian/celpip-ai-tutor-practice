@@ -7,24 +7,34 @@ from pydantic import BaseModel
 
 from .. import db
 from ..services import generation, jobs
-from ..specs import SECTION_KINDS, section_of
+from ..specs import SECTION_KINDS, section_of, spec_for
 
 router = APIRouter(prefix="/api/tasks")
 
 
 class GenerateIn(BaseModel):
-    kind: str
+    kind: str | None = None  # a specific task type, e.g. "r2"
+    section: str | None = None  # or a whole section: the type you've had least of is picked
 
 
 @router.post("/generate")
 def generate(body: GenerateIn):
-    try:
-        section_of(body.kind)
-    except KeyError:
-        raise HTTPException(400, f"Unknown task kind '{body.kind}'") from None
-    task_id = generation.create_placeholder(body.kind)
-    job_id = jobs.start(f"generate-{body.kind}", generation.run_generation, body.kind, task_id)
-    return {"task_id": task_id, "job_id": job_id}
+    if body.kind:
+        try:
+            section_of(body.kind)
+        except KeyError:
+            raise HTTPException(400, f"Unknown task kind '{body.kind}'") from None
+        kind = body.kind
+    elif body.section:
+        if body.section not in SECTION_KINDS:
+            raise HTTPException(400, f"Unknown section '{body.section}'")
+        kind = generation.least_practised_kind(body.section)
+    else:
+        raise HTTPException(400, "Say which task kind or section to generate.")
+    task_id = generation.create_placeholder(kind)
+    job_id = jobs.start(f"generate-{kind}", generation.run_generation, kind, task_id)
+    return {"task_id": task_id, "job_id": job_id, "kind": kind, "section": section_of(kind),
+            "name": spec_for(kind)["name"]}
 
 
 @router.get("")
@@ -59,6 +69,6 @@ def delete_task(task_id: int):
     db.execute("DELETE FROM tasks WHERE id=?", (task_id,))
     img = (task.get("payload") or {}).get("image") if isinstance(task.get("payload"), dict) else None
     if img:
-        (db.IMAGE_DIR / img).unlink(missing_ok=True)
-    shutil.rmtree(db.AUDIO_DIR / "listening" / f"task_{task_id}", ignore_errors=True)
+        (db.image_dir() / img).unlink(missing_ok=True)
+    shutil.rmtree(db.audio_dir() / "listening" / f"task_{task_id}", ignore_errors=True)
     return {"ok": True}
