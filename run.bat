@@ -1,5 +1,5 @@
 @echo off
-rem Start CELPIP AI Tutor Practice on Windows at http://127.0.0.1:8000 (port: CELPIP_PORT).
+rem Start CELPIP AI Tutor Practice on Windows at http://127.0.0.1:8000 (another port: CELPIP_PORT in .env).
 rem It always listens on this computer only (127.0.0.1): the app has no login, so it must not be on a network.
 rem Not tested on Windows yet: please report problems (see CONTRIBUTING.md).
 setlocal
@@ -35,6 +35,8 @@ if errorlevel 1 (
 if not exist ".env" copy ".env.example" ".env" >nul
 if not exist "data\models\kokoro" echo The speech models aren't downloaded yet: the app shows a Download button (or run install.ps1).
 
+rem The port: CELPIP_PORT from the environment, else from .env, else 8000.
+if "%CELPIP_PORT%"=="" for /f "tokens=2 delims==" %%p in ('findstr /b /r "CELPIP_PORT=[0-9][0-9]*" ".env"') do set "CELPIP_PORT=%%p"
 if "%CELPIP_PORT%"=="" set "CELPIP_PORT=8000"
 echo CELPIP AI Tutor Practice running at http://127.0.0.1:%CELPIP_PORT%  ^(only reachable from this computer^)
 echo Your browser opens in a few seconds. Keep this window open while you practise; close it to stop the app.

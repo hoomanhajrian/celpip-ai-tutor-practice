@@ -14,7 +14,7 @@ DEFAULTS = {
     # Backend: "api" = Claude API (Console credits / API key); "claude_code" = the official `claude`
     # CLI signed in with the user's own claude.ai subscription (personal use only).
     # "antigravity" = Gemini through the official Google Antigravity CLI (`agy`), signed in with the user's
-    # own Google account; only for the profile that uses this computer's own sign-ins (app/llm/antigravity.py).
+    # own Google account; each profile signs in with its own (app/llm/antigravity.py).
     # A new install's choice (install.sh writes CELPIP_DEFAULT_BACKEND to .env); each profile can change it.
     "claude_backend": os.getenv("CELPIP_DEFAULT_BACKEND", "api")
     if os.getenv("CELPIP_DEFAULT_BACKEND") in ("api", "claude_code", "antigravity") else "api",
