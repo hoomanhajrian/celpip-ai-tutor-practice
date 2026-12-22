@@ -2,13 +2,15 @@
 Claude account.
 
 The list of profiles is data/profiles.json. Each profile has its own folder with its database,
-recordings and pictures: data/profiles/<id>/. (The first profile of an install from before profiles
+recordings and pictures: data/profiles/<id>/, with its own Claude Code login (claude-code/) and
+Antigravity login (antigravity/) if it has them. (The first profile of an install from before profiles
 keeps its data where it was, in data/ itself.)
 
-Claude accounts: one profile may use this computer's own Claude sign-ins (the `claude` login and
-`ant auth login`), and only that profile may use Gemini through this computer's Antigravity sign-in. Every other profile signs in with its own Claude account: its Claude Code login is
-kept in its own folder (CLAUDE_CONFIG_DIR), and its API sign-in is the `ant` profile "celpip-<id>".
-So nobody's practice runs on someone else's Claude plan.
+Claude and Google accounts: one profile may use this computer's own sign-ins (the `claude` login,
+`ant auth login` and the `agy` login). Every other profile signs in with its own accounts: its Claude
+Code login is kept in its own folder (CLAUDE_CONFIG_DIR), its API sign-in is the `ant` profile
+"celpip-<id>", and its Antigravity login is a file in its own folder (see app/llm/antigravity.py).
+So nobody's practice runs on someone else's Claude or Google plan.
 
 Profiles keep practice apart but are not locked: anyone using this computer can open any profile.
 """
@@ -35,7 +37,8 @@ COPIED_SETTINGS = ["claude_backend", "claude_model", "claude_effort_grading", "c
 _DIR = re.compile(r"^(\.|profiles/[a-f0-9]{8})$")
 _ID = re.compile(r"^[a-f0-9]{8}$")
 # The legacy profile (dir ".") shares data/ with other things; these are the only entries that are its own.
-_LEGACY_ENTRIES = ["celpip.db", "celpip.db-wal", "celpip.db-shm", "audio", "images", "claude_code"]
+_LEGACY_ENTRIES = ["celpip.db", "celpip.db-wal", "celpip.db-shm", "audio", "images", "claude_code",
+                   "claude-code", "antigravity"]  # the last two: its own Claude Code and Antigravity logins
 
 _lock = threading.RLock()
 _current: ContextVar[dict | None] = ContextVar("celpip_profile", default=None)
@@ -159,6 +162,12 @@ def computer_login_taken() -> bool:
     return any(p.get("computer_login") for p in all_profiles())
 
 
+def _own_antigravity_supported() -> bool:
+    from .llm import antigravity
+
+    return antigravity.OWN_LOGIN_SUPPORTED
+
+
 def create(name: str, computer_login: bool = False) -> dict:
     """computer_login: this profile uses the Claude sign-ins already set up on this computer. Only for the
     person they belong to, and only one profile can have it."""
@@ -182,8 +191,8 @@ def create(name: str, computer_login: bool = False) -> dict:
                 start = {k: config.get(k) for k in COPIED_SETTINGS}
         if not computer:
             start["claude_auth"] = "signin"  # its own sign-in only, never someone else's API key by default
-            if start.get("claude_backend") == "antigravity":  # one Google sign-in per computer account: not theirs
-                start["claude_backend"] = "claude_code"
+            if start.get("claude_backend") == "antigravity" and not _own_antigravity_supported():
+                start["claude_backend"] = "claude_code"  # here agy has one Google sign-in per computer account
         db.init_db(folder(profile))
         with use(profile):
             config.update(start)
@@ -226,8 +235,8 @@ def update(profile_id: str, name: str | None = None, color: str | None = None,
             try:
                 with use(p):
                     changes = {"claude_auth": "signin"}
-                    if config.get("claude_backend") == "antigravity":
-                        changes["claude_backend"] = "claude_code"  # Antigravity is the computer's own Google sign-in
+                    if config.get("claude_backend") == "antigravity" and not _own_antigravity_supported():
+                        changes["claude_backend"] = "claude_code"  # here agy has one Google sign-in per computer account
                     config.update(changes)
             except Exception:  # noqa: BLE001 - a damaged profile; it can't use any key anyway
                 pass
@@ -235,7 +244,8 @@ def update(profile_id: str, name: str | None = None, color: str | None = None,
 
 
 def delete(profile_id: str) -> None:
-    """Remove the profile and everything in its folder: progress, recordings and its own Claude Code login."""
+    """Remove the profile and everything in its folder: progress, recordings and its own Claude Code and
+    Antigravity logins."""
     global _last_active
     with _lock:
         profiles = _load()
