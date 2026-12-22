@@ -112,13 +112,25 @@ def advice(target: int, test_date: date, today: date | None = None) -> dict:
     return {"suggested_per_week": suggested, "levels": levels, "gap": gap, "text": text + later}
 
 
+_UNTRIED = "NOT EXISTS (SELECT 1 FROM attempts a WHERE a.task_id = t.id)"
+SPARE_KEY = "plan_spare_tasks"  # parts a cancelled plan prepared but you never tried, kept for the next plan
+
+
 def create_plan(test_date: date, per_week: int, today: date | None = None) -> None:
-    """Replace the plan. Parts the old plan prepared but you never tried are reused, so no Claude work is lost."""
+    """Replace the plan. Parts the old plan (or a cancelled one) prepared but you never tried are reused, so
+    no AI work is lost."""
     dates = schedule(today or date.today(), test_date, per_week)
     spare: dict[str, list[int]] = {}
-    for r in db.query("SELECT t.id, t.kind FROM plan_items p JOIN tasks t ON t.id = p.task_id WHERE t.status='ready' "
-                      "AND NOT EXISTS (SELECT 1 FROM attempts a WHERE a.task_id = t.id) ORDER BY p.day, p.slot"):
+    for r in db.query(f"SELECT t.id, t.kind FROM plan_items p JOIN tasks t ON t.id = p.task_id WHERE t.status='ready' "
+                      f"AND {_UNTRIED} ORDER BY p.day, p.slot"):
         spare.setdefault(r["kind"], []).append(r["id"])
+    kept = [int(i) for i in db.get_setting(SPARE_KEY) or [] if str(i).isdigit()]
+    if kept:
+        marks = ",".join("?" * len(kept))
+        for r in db.query(f"SELECT t.id, t.kind FROM tasks t WHERE t.id IN ({marks}) AND t.status='ready' AND {_UNTRIED} "
+                          "ORDER BY t.id", kept):
+            if r["id"] not in spare.get(r["kind"], []):
+                spare.setdefault(r["kind"], []).append(r["id"])
     rows = []
     for n, _ in enumerate(dates, 1):
         for slot, kind in enumerate(FULL_TEST):
@@ -131,14 +143,22 @@ def create_plan(test_date: date, per_week: int, today: date | None = None) -> No
     db.set_setting("plan_test_date", test_date.isoformat())
     db.set_setting("plan_per_week", per_week)
     db.set_setting("plan_started", db.now())
+    db.set_setting(SPARE_KEY, None)
 
 
 def clear_plan() -> None:
-    """Back to the set-up form. Tasks and attempts stay in the section pages and History."""
-    db.execute("DELETE FROM plan_items")
-    db.execute("DELETE FROM plan_tests")
+    """Cancel the plan: back to the set-up form, and background preparation stops. Tasks and attempts stay
+    in the section pages and History. Parts it prepared (or is writing) that you never tried are kept for
+    your next plan. Only the full tests' score reports go, as they are built from the plan."""
+    spare = [r["id"] for r in db.query(
+        f"SELECT t.id FROM plan_items p JOIN tasks t ON t.id = p.task_id WHERE t.status IN ('ready', 'generating') "
+        f"AND {_UNTRIED} ORDER BY p.day, p.slot")]
+    with db.connect() as c:
+        c.execute("DELETE FROM plan_items")
+        c.execute("DELETE FROM plan_tests")
     for key in ("plan_test_date", "plan_per_week", "plan_started"):
         db.set_setting(key, None)
+    db.set_setting(SPARE_KEY, sorted(set(spare) | set(db.get_setting(SPARE_KEY) or [])) or None)
 
 
 # ---------------- reading the plan ----------------

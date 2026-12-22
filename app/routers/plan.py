@@ -104,6 +104,6 @@ def autofill(body: AutofillIn):
 
 @router.post("/reset")
 def reset():
-    """Clear the plan, so the set-up form shows again."""
+    """Cancel the plan, so the set-up form shows again (see plan.clear_plan for what is kept)."""
     plan.clear_plan()
     return plan.overview()

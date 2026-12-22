@@ -276,7 +276,9 @@ Taking a test works like the real one:
 
 If a part's grading fails (for example, at a usage limit), your answer is kept: **Grade them again** retries it. Grading interrupted by closing the app is retried automatically. A Speaking answer with no speech in it shows **Record again**.
 
-**Change target, test date or tests a week** (bottom of the Plan page) makes a new schedule. Parts you've taken stay in History. Parts already prepared but not taken are reused.
+**Change or cancel your plan** with the buttons at the bottom of the plan's top card:
+- **Change plan** opens the set-up form with your current answers. Change the target, test date or tests a week, and **Replace my plan** makes a new schedule. Parts you've taken stay in History, and parts already prepared but not taken are reused.
+- **Cancel plan** removes the schedule (after asking), stops background preparation and brings back the set-up form. Every answer keeps its result in History, and parts already written are kept for your next plan. Only the score reports of finished full tests go away, because they belong to the plan.
 
 **Keep the next 2 tests ready** prepares parts in the background whenever the app is open: one at a time, in test order, with a short pause between them. Topics rotate through 60 everyday themes so tasks don't repeat. Click the button again to pause.
 
