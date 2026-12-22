@@ -1,5 +1,6 @@
 import { api, specs } from '../api.js';
 import { h, toast } from '../dom.js';
+import { needsSignIn, signInPanel } from '../signin.js';
 
 const WHISPER_MODELS = [
   ['base.en', 'base.en — fastest, less accurate'],
@@ -33,15 +34,15 @@ function antigravityStatus(ag) {
   if (ag.shared_account) return ['signed in with another profile\'s Google account', [ag.problem]];
   if (ag.found && !ag.logged_in && ag.own_login) {
     return ['Antigravity isn\'t signed in for this profile yet', [
-      'This profile signs in with its own Google account. In a terminal, run ', code(ag.login_command),
-      '. Open the link it prints in your browser and sign in with your own Google account (if the browser is signed in as someone else, choose "Use another account"), then paste the code back into the terminal. Then press Test connection.']];
+      'This profile signs in with its own Google account: press Sign in with Google below. (Or, in a terminal, run ', code(ag.login_command),
+      ', open the link it prints, sign in with your own Google account and paste the code back.)']];
   }
   if (!ag.found) {
     return ['the Antigravity CLI isn\'t installed', ['In a terminal, run ', code(ag.install_command), ', then ', code(ag.login_command),
       ' and sign in with your own Google account. Then press Test connection.']];
   }
   if (!ag.logged_in) {
-    return ['the Antigravity CLI isn\'t signed in', ['In a terminal, run ', code(ag.login_command), ' and sign in with your Google account. Then press Test connection.']];
+    return ['the Antigravity CLI isn\'t signed in', ['Press Sign in with Google below. (Or, in a terminal, run ', code(ag.login_command), '.)']];
   }
   return ['not ready', [ag.problem]];
 }
@@ -56,8 +57,11 @@ function claudeCodeStatus(cc) {
   }
   if (cc.found && cc.version_ok && !cc.logged_in && cc.own_login) {
     return ['Claude Code isn\'t signed in for this profile yet', [
-      'This profile signs in with its own Claude account. In a terminal, run ', code(cc.login_command),
-      ', type ', code('/login'), ' and sign in with your own Claude account. Then press Test connection.']];
+      'This profile signs in with its own Claude account: press Sign in with Claude below. (Or, in a terminal, run ', code(cc.login_command),
+      ', type ', code('/login'), ' and sign in with your own Claude account.)']];
+  }
+  if (cc.found && cc.version_ok && !cc.logged_in) {
+    return ['Claude Code isn\'t signed in', ['Press Sign in with Claude below. (Or, in a terminal, run ', code(cc.login_command), ' and type ', code('/login'), '.)']];
   }
   return ['Claude Code not ready', [cc.problem]];
 }
@@ -114,9 +118,11 @@ function claudeStatus(health) {
       result.textContent = err.message;
     } finally { e.target.disabled = false; }
   }
+  const signIn = needsSignIn(health);
   return h('div', { class: 'stack' },
     h('p', {}, `${health.claude_backend === 'antigravity' ? 'Gemini' : 'Claude'}: ${line}`),
     tip ? h('small', { class: 'muted' }, tip) : null,
+    signIn ? signInPanel(signIn, health) : null,
     h('div', { class: 'row' }, h('button', { class: 'ghost small', onclick: test }, 'Test connection'), result));
 }
 
