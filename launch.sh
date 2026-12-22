@@ -3,6 +3,9 @@
 # Starts the app if it isn't running yet, then opens it in your browser.
 # The app runs in this terminal window: close the window to stop it.
 cd "$(dirname "$(readlink -f "$0")")"
+if [ -z "${CELPIP_PORT:-}" ] && [ -f .env ]; then  # the port, as run.sh picks it
+  CELPIP_PORT="$(sed -n 's/^CELPIP_PORT=\([0-9][0-9]*\)[[:space:]]*$/\1/p' .env | tail -n 1)"
+fi
 PORT="${CELPIP_PORT:-8000}"
 URL="http://127.0.0.1:${PORT}"
 

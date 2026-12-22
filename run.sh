@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start CELPIP AI Tutor Practice at http://127.0.0.1:8000 (Linux and macOS; port: CELPIP_PORT).
+# Start CELPIP AI Tutor Practice at http://127.0.0.1:8000 (Linux and macOS; another port: CELPIP_PORT in .env).
 # It always listens on this computer only (127.0.0.1): the app has no login, so it must not be on a network.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -40,6 +40,10 @@ if [ ! -d data/models/whisper ] || [ ! -d data/models/kokoro ]; then
   echo "The speech models aren't downloaded yet: the app shows a Download button (or run ./install.sh)."
 fi
 
+# The port: CELPIP_PORT from the environment, else from .env, else 8000.
+if [ -z "${CELPIP_PORT:-}" ] && [ -f .env ]; then
+  CELPIP_PORT="$(sed -n 's/^CELPIP_PORT=\([0-9][0-9]*\)[[:space:]]*$/\1/p' .env | tail -n 1)"
+fi
 PORT="${CELPIP_PORT:-8000}"
 echo "CELPIP AI Tutor Practice running at http://127.0.0.1:${PORT}  (only reachable from this computer; Ctrl+C to stop)"
 exec .venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port "$PORT"
