@@ -67,7 +67,7 @@ These keep the app safe and private for the people who use it.
 4. **Show model output as text.** Anything Claude or Gemini writes goes into the page with `textContent` (the `h()` helper in `static/js/dom.js`), never `innerHTML`.
 5. **Original content only.** Don't copy official CELPIP test questions, sample answers or other copyrighted material into the Guide or prompts. Share officially scored responses only if they are your own. Bundled third-party data needs a licence that allows it and its notice beside it, like `app/content/spelling/COPYRIGHT`.
 6. **No build step.** The front end is plain JavaScript modules and CSS. Keep it that way so anyone can read and change it.
-7. **Match the real test.** Timers, audio that plays once, and the Writing spell checker copy the real CELPIP test. Don't add help the real test doesn't give (autocorrect, grammar checks, replaying audio in a test), and don't take away help it does give.
+7. **Match the real test.** Timers, audio that plays once, the Notes box (scratch paper: never graded, no spell check) and the Writing spell checker copy the real CELPIP test. Don't add help the real test doesn't give (autocorrect, grammar checks, replaying audio in a test), and don't take away help it does give.
 
 ## Pull requests
 

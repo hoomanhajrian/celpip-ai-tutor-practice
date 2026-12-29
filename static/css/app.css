@@ -197,6 +197,18 @@ textarea.essay {
 }
 .menu-pop.spell-menu { right: auto; top: 0; z-index: 5; min-width: 11rem; }
 .spell-note { padding: .35rem .6rem .45rem; color: var(--muted); font-size: .9rem; }
+/* Notes on the test pages (static/js/notes.js): scratch paper, never graded */
+.card.notes { padding: .8rem 1rem .85rem; }
+.notes-head h3 { margin: 0; }
+.notes-head .row { gap: .2rem; }
+.notes-body { display: grid; gap: .45rem; margin-top: .55rem; }
+textarea.notes-pad {
+  width: 100%; min-height: 6rem; resize: vertical; font-size: .95rem; line-height: 1.6; background: var(--sunken);
+}
+textarea.notes-pad:focus { background: var(--panel); }
+.notes-body small { line-height: 1.4; }
+/* A second cover locked by the same timer (Listening notes): blurred, without a second Paused message */
+.pausable.quiet.is-paused::before { content: none; }
 
 /* ---------- badges, meters ---------- */
 .badge {
