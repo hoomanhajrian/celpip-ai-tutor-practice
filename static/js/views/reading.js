@@ -2,6 +2,7 @@ import { api } from '../api.js';
 import { confirmDialog, h, levelClass, toast } from '../dom.js';
 import { nextPart, partOfRun } from '../testrun.js';
 import { timedControls } from '../timercontrols.js';
+import { notesPanel } from '../notes.js';
 import { scoredNote } from '../grader.js';
 
 // Render passage text, turning [[qN]] markers into dropdowns bound to answers[qN].
@@ -81,6 +82,7 @@ export async function readingExam(root, ctx, task, spec) {
   const { passages, qCards } = layout(task, answers, { onChange: updateProgress });
   updateProgress();
   let submitted = false;
+  const notes = notesPanel(task, { rows: 6, placeholder: 'Note key words, names, numbers or paragraph letters as you read.' });
 
   const clock = timedControls(spec.minutes * 60, {
     lowAt: 60,
@@ -104,6 +106,7 @@ export async function readingExam(root, ctx, task, spec) {
     try {
       const res = await api.post('/api/objective/submit', { task_id: task.id, answers, seconds_used: countdown.totalActive() });
       window.onbeforeunload = null;
+      notes.discard();
       const run = await partOfRun(task.id);
       if (run) { await nextPart(run, ctx); return; } // full test: results wait until the end
       location.hash = `#/attempt/${res.attempt_id}`;
@@ -119,7 +122,7 @@ export async function readingExam(root, ctx, task, spec) {
       h('div', { class: 'row' }, progressEl, clock.el, h('button', { class: 'primary', onclick: () => submit(false) }, 'Submit'))),
     work));
   work.append(h('div', { class: 'split' },
-    h('div', { class: 'stack' }, passages),
+    h('div', { class: 'stack' }, passages, notes.el),
     h('div', { class: 'stack sticky' }, qCards.length ? qCards : h('div', { class: 'card muted' }, 'Answer the blanks in the passages.'))));
 }
 

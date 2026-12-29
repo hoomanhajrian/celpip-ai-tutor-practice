@@ -4,6 +4,7 @@ import { Stopwatch } from '../timer.js';
 import { nextPart, partOfRun } from '../testrun.js';
 import { timedControls } from '../timercontrols.js';
 import { spellChecked } from '../spellcheck.js';
+import { notesPanel } from '../notes.js';
 
 const countWords = (text) => (text.match(/\S+/g) || []).filter((t) => /[A-Za-z0-9]/.test(t)).length;
 
@@ -39,6 +40,12 @@ export async function writingExam(root, ctx, task, spec) {
     localStorage.removeItem(oldKey);
   }
   textarea.value = localStorage.getItem(draftKey) || '';
+  const notes = notesPanel(task, {
+    rows: 7,
+    placeholder: task.kind === 'w1'
+      ? 'Plan before you write: who the email is to, what you will say for each bullet point, and how you will open and close.'
+      : 'Plan before you write: the option you choose, two or three reasons, and an example for each.',
+  });
   const submitBtn = h('button', { class: 'primary', onclick: () => submit(false) }, 'Submit for grading');
   let untimed = null;
   let submitted = false;
@@ -87,6 +94,7 @@ export async function writingExam(root, ctx, task, spec) {
       const run = await partOfRun(task.id);
       if (run) { // full test: Claude grades in the background while the next part opens
         localStorage.removeItem(draftKey);
+        notes.discard();
         ov.close();
         window.onbeforeunload = null;
         await nextPart(run, ctx);
@@ -95,6 +103,7 @@ export async function writingExam(root, ctx, task, spec) {
       const done = await pollJob(jobId, (j) => ov.update(j.message, j.progress), () => ctx.active);
       if (!done) return; // user left the page; the grade still lands in History
       localStorage.removeItem(draftKey);
+      notes.discard();
       ov.close();
       window.onbeforeunload = null;
       location.hash = `#/attempt/${attemptId}`;
@@ -114,7 +123,7 @@ export async function writingExam(root, ctx, task, spec) {
       work));
   work.append(
     h('div', { class: 'split' },
-      h('div', { class: 'sticky' }, writingPromptCard(task, spec)),
+      h('div', { class: 'stack sticky' }, writingPromptCard(task, spec), notes.el),
       h('div', { class: 'card stack' },
         spellChecked(textarea),
         h('div', { class: 'row spread' }, wcEl, h('small', { class: 'muted' },

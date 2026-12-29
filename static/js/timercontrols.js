@@ -9,9 +9,11 @@ function timerButton(name, label, onclick) {
 /**
  * A countdown with Start, Pause and Reset buttons.
  *
- * - cover: the exam content (an element with the "pausable" class). While the timer is paused, or
- *   reset and not started again, the content is blurred and can't be used, so pausing can't add
- *   extra time.
+ * - cover: the exam content (an element with the "pausable" class, or a list of them). While the timer
+ *   is paused, or reset and not started again, the content is blurred and can't be used, so pausing
+ *   can't add extra time.
+ * - release() stops the timer for good and unlocks the cover, for content that stays on the page
+ *   after this timer's part ends.
  * - onStart(resumed), onPause(), onReset(): run when the timer is started or resumed, paused or reset
  *   (for example to pause a recording too).
  * - Reset puts the full time back and waits for Start.
@@ -22,6 +24,7 @@ export function timedControls(seconds, {
   const display = h(big ? 'div' : 'span', { class: big ? 'big' : 'timer', role: 'timer', 'aria-label': 'Time left' }, fmtTime(seconds));
   let everStarted = false;
   let override = null; // text shown instead of the time (e.g. "untimed")
+  const covers = [cover].flat().filter(Boolean);
 
   const countdown = new Countdown(seconds, {
     onTick: (left) => {
@@ -60,14 +63,17 @@ export function timedControls(seconds, {
     pauseBtn.disabled = state !== 'running';
     resetBtn.disabled = state === 'ready';
     display.classList.toggle('paused', state === 'paused' || (state === 'ready' && everStarted));
-    if (cover) {
-      const locked = state === 'paused' || (state === 'ready' && everStarted);
-      cover.classList.toggle('is-paused', locked);
-      cover.inert = locked;
-      cover.dataset.pausedMsg = state === 'paused' ? 'Paused. Press Resume to continue.' : 'Timer reset. Press Start to begin.';
+    lock(state === 'paused' || (state === 'ready' && everStarted),
+      state === 'paused' ? 'Paused. Press Resume to continue.' : 'Timer reset. Press Start to begin.');
+  }
+  function lock(locked, message = '') {
+    for (const el of covers) {
+      el.classList.toggle('is-paused', locked);
+      el.inert = locked;
+      el.dataset.pausedMsg = message;
     }
   }
-  countdown.onChange(update);
+  const unsubscribe = countdown.onChange(update);
   update(countdown.state);
   if (autostart) start();
 
@@ -79,6 +85,7 @@ export function timedControls(seconds, {
     start,
     pause,
     reset,
+    release() { unsubscribe(); countdown.stop(); lock(false); },
     setText(text) { override = text; display.textContent = text; display.classList.remove('low'); },
   };
 }

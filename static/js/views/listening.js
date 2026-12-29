@@ -4,6 +4,7 @@ import { nextPart, partOfRun } from '../testrun.js';
 import { timedControls } from '../timercontrols.js';
 import { objectiveSummary, questionCard } from './reading.js';
 import { applyOutput, audioSettings } from '../audio.js';
+import { notesPanel } from '../notes.js';
 
 function audioUrl(rel) {
   return `/media/audio/${rel.split('/').map(encodeURIComponent).join('/')}`;
@@ -37,6 +38,10 @@ export async function listeningExam(root, ctx, task, spec) {
   const perQ = s.listening_seconds_per_question;
   const answers = {};
   const stage = h('div', { class: 'stack' });
+  // Notes stay beside every recording and question set. While a question timer is paused they are
+  // locked with the questions (the "quiet" cover shows no second Paused message).
+  const notes = notesPanel(task, { rows: 12, placeholder: 'Jot down names, places, numbers, times and what each speaker wants or thinks while you listen.' });
+  notes.el.classList.add('pausable', 'quiet');
   let timer = null;
   let audio = null;
   let finished = false;
@@ -83,13 +88,13 @@ export async function listeningExam(root, ctx, task, spec) {
     // The questions are locked while the timer is paused. (The recording itself plays once, without pausing, as on the test.)
     const work = h('div', { class: 'pausable' }, h('div', { class: 'stack' },
       qs.map((q) => questionCard(q, answers, { number: p.questions.indexOf(q) + 1 }))));
-    const clock = timedControls(Math.max(30, qs.length * perQ), { lowAt: 15, cover: work, onDone: () => advance() });
+    const clock = timedControls(Math.max(30, qs.length * perQ), { lowAt: 15, cover: [work, notes.el], onDone: () => advance() });
     timer = clock.countdown;
     stage.replaceChildren(h('div', { class: 'stack' },
       h('div', { class: 'row spread' }, h('h2', {}, `Questions — ${seg.label}`), h('div', { class: 'row' }, clock.el, nextBtn)),
       work));
     function advance() {
-      timer.stop();
+      clock.release(); // stops the timer and unlocks the notes for the next recording
       if (last) submit(); else listen(i + 1);
     }
   }
@@ -100,6 +105,7 @@ export async function listeningExam(root, ctx, task, spec) {
     try {
       const res = await api.post('/api/objective/submit', { task_id: task.id, answers });
       window.onbeforeunload = null;
+      notes.discard();
       const run = await partOfRun(task.id);
       if (run) { await nextPart(run, ctx); return; } // full test: results wait until the end
       location.hash = `#/attempt/${res.attempt_id}`;
@@ -113,7 +119,7 @@ export async function listeningExam(root, ctx, task, spec) {
   intro();
   root.append(h('div', { class: 'stack' },
     h('div', {}, h('a', { href: '#/listening' }, '← Listening'), h('h1', {}, spec.name)),
-    stage));
+    h('div', { class: 'split' }, stage, h('div', { class: 'sticky' }, notes.el))));
 }
 
 export async function listeningResult(root, ctx, attempt, spec) {

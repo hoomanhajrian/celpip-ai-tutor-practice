@@ -4,6 +4,7 @@ import { beep, openMic, Recorder } from '../recorder.js';
 import { nextPart, partOfRun } from '../testrun.js';
 import { timedControls } from '../timercontrols.js';
 import { applyOutput } from '../audio.js';
+import { notesPanel } from '../notes.js';
 
 function optionCard(opt, { selected = false, onclick = null, tag = null } = {}) {
   const el = h(onclick ? 'button' : 'div', { class: `option-card${selected ? ' selected' : ''}`, onclick, type: onclick ? 'button' : null },
@@ -36,7 +37,9 @@ export async function speakingExam(root, ctx, task, spec) {
   let timer = null;
   let meterRaf = null;
   const stage = h('div', { class: 'card stage stack' });
-  const promptBox = h('div', { class: 'stack pausable' }); // locked while a timer is paused
+  const promptCard = h('div');
+  const notes = notesPanel(task, { rows: 6, placeholder: 'Jot keywords while you prepare: your main points and an example for each. Not full sentences.' });
+  const promptBox = h('div', { class: 'stack pausable' }, promptCard, notes.el); // locked while a timer is paused
 
   ctx.onCleanup(() => {
     timer?.stop();
@@ -62,7 +65,7 @@ export async function speakingExam(root, ctx, task, spec) {
         }))));
       }
     }
-    promptBox.replaceChildren(h('div', { class: 'card stack' }, items));
+    promptCard.replaceChildren(h('div', { class: 'card stack' }, items));
   }
 
   function meter() {
@@ -180,6 +183,7 @@ export async function speakingExam(root, ctx, task, spec) {
       form.append('audio', blob, `answer.${blob.type.includes('ogg') ? 'ogg' : blob.type.includes('mp4') ? 'm4a' : 'webm'}`);
       const { attempt_id: attemptId, job_id: jobId } = await api.upload('/api/speaking/submit', form);
       window.onbeforeunload = null;
+      notes.discard();
       const run = await partOfRun(task.id);
       if (run) { // full test: grading runs in the background while the next part opens
         ov.close();
